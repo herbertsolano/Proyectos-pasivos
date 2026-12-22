@@ -6,6 +6,7 @@ export const HOSTS = {
 };
 
 const MIN_GAP_MS = 120; // límite oficial: 10 peticiones/s
+const utc = (ms) => new Date(ms).toISOString().slice(0, 19);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class ApiError extends Error {
@@ -131,6 +132,16 @@ export class CapitalApi {
       .filter((c) => [c.open, c.high, c.low, c.close].every(
         (x) => Number.isFinite(x?.bid) && Number.isFinite(x?.ask)))
       .sort((a, b) => a.t - b.t);
+  }
+
+  async transactions(from, to) {
+    return (await this.#request('GET', `/history/transactions?from=${utc(from)}&to=${utc(to)}`)).transactions;
+  }
+
+  // El rango máximo que admite la API es de un día.
+  async activity(dealId, from, to) {
+    return (await this.#request(
+      'GET', `/history/activity?detailed=true&dealId=${encodeURIComponent(dealId)}&from=${utc(from)}&to=${utc(to)}`)).activities;
   }
 
   // Envía la orden y espera su confirmación. Un 200 en el POST no garantiza la apertura.

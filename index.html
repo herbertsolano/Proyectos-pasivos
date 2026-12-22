@@ -103,6 +103,51 @@
       </table></div>
     </section>
 
+    <section id="perf">
+      <h2>Rendimiento</h2>
+      <div class="row filters">
+        <label>Periodo
+          <select id="perf-period">
+            <option value="7">7 días</option>
+            <option value="30" selected>30 días</option>
+            <option value="90">90 días</option>
+            <option value="365">1 año</option>
+          </select>
+        </label>
+        <label>Operaciones
+          <select id="perf-origin">
+            <option value="all">Toda la cuenta</option>
+            <option value="bot">Solo el bot</option>
+          </select>
+        </label>
+        <button id="perf-refresh">Actualizar</button>
+        <button id="perf-export">Exportar CSV</button>
+      </div>
+      <p id="perf-error" class="error" role="alert"></p>
+      <dl id="perf-stats" class="stats"></dl>
+      <h3>Resultado acumulado</h3>
+      <div id="perf-chart" class="chart"></div>
+      <p id="perf-check" class="hint"></p>
+      <div class="row heading">
+        <h3>Desglose</h3>
+        <select id="perf-group" aria-label="Agrupar por">
+          <option value="instrument">Por instrumento</option>
+          <option value="day">Por día</option>
+          <option value="month">Por mes</option>
+        </select>
+      </div>
+      <div class="scroll tall"><table>
+        <thead><tr><th></th><th>Operaciones</th><th>Aciertos</th><th>Ganado</th><th>Perdido</th><th>Tasas</th><th>Neto</th></tr></thead>
+        <tbody id="perf-groups"></tbody>
+      </table></div>
+      <h3>Operaciones cerradas</h3>
+      <div class="scroll tall"><table>
+        <thead><tr><th>Cierre</th><th>Instrumento</th><th>Resultado</th><th>Origen</th><th>Lado</th><th>Tamaño</th><th>Entrada</th><th>Salida</th><th>Cerrada por</th><th>R</th></tr></thead>
+        <tbody id="perf-trades"></tbody>
+      </table></div>
+      <p id="perf-more" class="hint"></p>
+    </section>
+
     <section>
       <h2>Registro</h2>
       <ol id="log" aria-live="polite"></ol>

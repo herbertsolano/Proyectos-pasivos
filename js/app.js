@@ -1,8 +1,10 @@
 import { CapitalApi } from './api.js';
+import { createPerformance } from './performance.js';
 import { RESOLUTIONS, backtest, closedCandles, planOrder, signals } from './strategy.js';
+import { $, decimals, el, emptyRow, load, save, signClass } from './ui.js';
 
-const $ = (id) => document.getElementById(id);
 const CONFIG_KEY = 'capital-bot.config';
+const MAX_LOG = 300;
 const ALLOWED_TYPES = ['CURRENCIES', 'INDICES', 'COMMODITIES', 'CRYPTOCURRENCIES'];
 const DEFAULTS = {
   epics: ['GOLD', 'US500'], strategy: 'ema', resolution: 'HOUR',
@@ -18,6 +20,8 @@ const ERRORS = {
 };
 
 let api = null;
+let performance = null;
+let performanceStale = 0; // ciclos en los que hay que recargar el rendimiento
 let account = null;
 let positions = [];
 let config = loadConfig();
@@ -33,23 +37,22 @@ let lastLog = '';
 
 // ---------- utilidades ----------
 const describe = (e) => ERRORS[e.code] ?? e.message;
-const money = (n) => `${n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${account?.currency ?? ''}`;
-const signClass = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
-
-function el(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
+const money = (n) => `${decimals(n)} ${account?.currency ?? ''}`;
+const logKey = () => `capital-bot.log.${api.accountId}`;
 
 function log(message, className) {
   if (message === lastLog) return;
   lastLog = message;
+  const entry = { at: Date.now(), message, className };
+  save(logKey(), [entry, ...load(logKey(), [])].slice(0, MAX_LOG));
+  $('log').prepend(logItem(entry));
+  while ($('log').children.length > MAX_LOG) $('log').lastChild.remove();
+}
+
+function logItem({ at, message, className }) {
   const li = el('li', undefined, className);
-  li.append(el('time', new Date().toLocaleString('es')), message);
-  $('log').prepend(li);
-  while ($('log').children.length > 300) $('log').lastChild.remove();
+  li.append(el('time', new Date(at).toLocaleString('es')), message);
+  return li;
 }
 
 // Una sola tarea a la vez: el ciclo del bot y los botones nunca se pisan.
@@ -62,16 +65,12 @@ function exclusive(fn) {
 
 // ---------- configuración ----------
 function loadConfig() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CONFIG_KEY));
-    const merged = { ...DEFAULTS, ...saved };
-    if (Array.isArray(merged.epics) && merged.resolution in RESOLUTIONS) return merged;
-  } catch { /* configuración dañada: se usa la inicial */ }
-  return { ...DEFAULTS };
+  const merged = { ...DEFAULTS, ...load(CONFIG_KEY, {}) };
+  return Array.isArray(merged.epics) && merged.resolution in RESOLUTIONS ? merged : { ...DEFAULTS };
 }
 
 function saveConfig() {
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  save(CONFIG_KEY, config);
 }
 
 function readForm() {
@@ -133,7 +132,11 @@ async function search() {
 // ---------- cuenta ----------
 async function refresh() {
   account = await api.account();
+  const ids = (list) => list.map((x) => x.position.dealId).sort().join();
+  const before = ids(positions);
   positions = await api.positions();
+  // Dos recargas: el movimiento puede tardar unos segundos en aparecer en el historial.
+  if (ids(positions) !== before) performanceStale = 2;
   const { balance, available, profitLoss } = account.balance;
   const day = dayChange();
   $('s-equity').textContent = money(balance);
@@ -149,22 +152,17 @@ async function refresh() {
 function dayChange() {
   const key = `capital-bot.day.${account.accountId}`;
   const date = new Date(api.now()).toISOString().slice(0, 10);
-  let start = null;
-  try { start = JSON.parse(localStorage.getItem(key)); } catch { /* se vuelve a crear */ }
+  let start = load(key, null);
   if (start?.date !== date || !(start.equity > 0)) {
     start = { date, equity: account.balance.balance };
-    localStorage.setItem(key, JSON.stringify(start));
+    save(key, start);
   }
   return start.equity > 0 ? (account.balance.balance / start.equity - 1) * 100 : 0;
 }
 
 function renderPositions() {
   if (!positions.length) {
-    const cell = el('td', 'Ninguna');
-    cell.colSpan = 8;
-    const row = el('tr');
-    row.append(cell);
-    $('positions').replaceChildren(row);
+    $('positions').replaceChildren(emptyRow('Ninguna'));
     return;
   }
   $('positions').replaceChildren(...positions.map(({ position: p, market: m }) => {
@@ -272,8 +270,16 @@ async function openTrade(epic, { side, stopDist }) {
   } else {
     log(`${epic}: ${label} rechazada (${result.reason ?? result.dealStatus}).`, 'down');
   }
-  await refresh();
+  await refresh().catch(() => {}); // la orden ya está enviada: se anota aunque falle la lectura
   const opened = positions.find((x) => x.market.epic === epic);
+  const dealId = opened?.position.dealId ?? result.affectedDeals?.find((d) => d.status === 'OPENED')?.dealId;
+  if (dealId) {
+    performance.recordOpen({
+      dealId, epic, name: instrument.name, side, strategy: config.strategy, openedAt: api.now(),
+      size: opened?.position.size ?? plan.size, entry: opened?.position.level ?? result.level ?? plan.entry,
+      stop: plan.stopLevel, target: plan.profitLevel, risk: plan.risk,
+    });
+  }
   if (opened && opened.position.stopLevel == null) {
     log(`${epic}: Capital.com no muestra stop en esta posición. Compruébalo allí.`, 'down');
   }
@@ -308,20 +314,11 @@ async function tick() {
   try {
     await refresh();
     loginFailures = 0;
-    if (!running) return;
-    const blocked = dayChange() <= -config.dailyLossPct;
-    if (blocked && dayBlocked !== true) log(`Pérdida diaria del ${config.dailyLossPct} % alcanzada: no se abren más operaciones hoy (UTC).`, 'down');
-    dayBlocked = blocked;
-    for (const epic of config.epics) {
-      if (!running) return;
-      try {
-        await checkEpic(epic);
-      } catch (e) {
-        if (e.status === 401) throw e;
-        log(`${epic}: ${describe(e)}`, 'down');
-      }
+    if (running) await trade();
+    if (performanceStale > 0) {
+      performanceStale--;
+      await performance.reload();
     }
-    $('bot-badge').textContent = `Activo · ${new Date().toLocaleTimeString('es')}`;
   } catch (e) {
     log(describe(e), 'down');
     if (e.status !== 401) return;
@@ -331,6 +328,22 @@ async function tick() {
       log('Bot detenido: no se puede iniciar sesión.', 'down');
     }
   }
+}
+
+async function trade() {
+  const blocked = dayChange() <= -config.dailyLossPct;
+  if (blocked && dayBlocked !== true) log(`Pérdida diaria del ${config.dailyLossPct} % alcanzada: no se abren más operaciones hoy (UTC).`, 'down');
+  dayBlocked = blocked;
+  for (const epic of config.epics) {
+    if (!running) return;
+    try {
+      await checkEpic(epic);
+    } catch (e) {
+      if (e.status === 401) throw e;
+      log(`${epic}: ${describe(e)}`, 'down');
+    }
+  }
+  $('bot-badge').textContent = `Activo · ${new Date().toLocaleTimeString('es')}`;
 }
 
 // ---------- arranque y parada ----------
@@ -428,7 +441,11 @@ $('login-form').onsubmit = async (event) => {
     $('env-badge').textContent = `${api.env === 'live' ? 'Real' : 'Demo'} · ${account.accountName}`;
     $('env-badge').classList.toggle('live', api.env === 'live');
     renderConfig();
+    $('log').replaceChildren(...load(logKey(), []).map(logItem));
     log('Conectado.');
+    performance = createPerformance({ api, exclusive, describe });
+    performanceStale = 0;
+    exclusive(performance.reload);
     new Worker(new URL('./ticker.js', import.meta.url)).onmessage = () => {
       if (!ticking) { ticking = true; exclusive(tick).finally(() => { ticking = false; }); }
     };
