@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src https://demo-api-capital.backend-capital.com https://api-capital.backend-capital.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Bot de trading · Capital.com</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Bot de trading</h1>
+  <span id="env-badge" class="badge" hidden></span>
+  <span id="bot-badge" class="badge" hidden>Detenido</span>
+</header>
+
+<main>
+  <section id="login">
+    <h2>Conectar con Capital.com</h2>
+    <form id="login-form">
+      <label>Cuenta
+        <select name="env">
+          <option value="demo">Demo</option>
+          <option value="live">Real</option>
+        </select>
+      </label>
+      <label>Correo de Capital.com <input name="identifier" type="email" autocomplete="username" required></label>
+      <label>API key <input name="apiKey" type="password" autocomplete="off" required></label>
+      <label>Contraseña de la API key <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Conectar</button>
+    </form>
+    <p class="hint">Las claves solo se envían a Capital.com y no se guardan: al recargar la página hay que volver a escribirlas.</p>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+
+  <div id="panel" hidden>
+    <dl class="stats">
+      <div><dt>Saldo</dt><dd id="s-equity">–</dd></div>
+      <div><dt>Disponible</dt><dd id="s-available">–</dd></div>
+      <div><dt>P/L abierto</dt><dd id="s-pl">–</dd></div>
+      <div><dt>Hoy</dt><dd id="s-day">–</dd></div>
+    </dl>
+
+    <section>
+      <h2>Configuración</h2>
+      <form id="config">
+        <fieldset id="config-fields">
+          <div class="wide">
+            <span class="label">Instrumentos</span>
+            <ul id="epics" class="chips"></ul>
+            <div class="row">
+              <input id="search" type="search" placeholder="Buscar: oro, EURUSD, bitcoin…" aria-label="Buscar instrumento">
+              <button type="button" id="search-btn">Buscar</button>
+            </div>
+            <ul id="results" class="chips"></ul>
+          </div>
+          <label>Estrategia
+            <select name="strategy">
+              <option value="ema">Cruce de medias (EMA 9/21)</option>
+              <option value="rsi">Rebote de RSI (30/70)</option>
+            </select>
+          </label>
+          <label>Velas
+            <select name="resolution">
+              <option value="MINUTE_15">15 minutos</option>
+              <option value="MINUTE_30">30 minutos</option>
+              <option value="HOUR">1 hora</option>
+              <option value="HOUR_4">4 horas</option>
+            </select>
+          </label>
+          <label>Riesgo por operación (%) <input name="riskPct" type="number" min="0.1" max="5" step="0.1" required></label>
+          <label>Pérdida máxima diaria (%) <input name="dailyLossPct" type="number" min="0.5" max="20" step="0.5" required></label>
+          <label>Posiciones a la vez <input name="maxPositions" type="number" min="1" max="10" step="1" required></label>
+          <label>Stop loss (× ATR) <input name="atrMult" type="number" min="1" max="5" step="0.5" required></label>
+          <label>Objetivo (× stop) <input name="rr" type="number" min="0.5" max="5" step="0.5" required></label>
+        </fieldset>
+      </form>
+      <div class="row">
+        <button id="toggle" class="primary">Iniciar bot</button>
+        <button id="backtest">Probar con histórico</button>
+      </div>
+      <p class="hint">El bot opera mientras esta pestaña esté abierta y el equipo encendido. El stop y el objetivo quedan en Capital.com aunque la cierres.</p>
+    </section>
+
+    <section id="bt" hidden>
+      <h2>Prueba con histórico</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Instrumento</th><th>Operaciones</th><th>Aciertos</th><th>Resultado</th><th>Peor caída</th><th>Factor de beneficio</th><th>Desde</th></tr></thead>
+        <tbody id="bt-rows"></tbody>
+      </table></div>
+      <p class="hint">1 R = lo arriesgado en una operación. Incluye el spread; no incluye tasas nocturnas ni deslizamiento. No predice resultados futuros.</p>
+    </section>
+
+    <section>
+      <h2>Posiciones abiertas</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Instrumento</th><th>Lado</th><th>Tamaño</th><th>Entrada</th><th>Stop</th><th>Objetivo</th><th>P/L</th><th></th></tr></thead>
+        <tbody id="positions"></tbody>
+      </table></div>
+    </section>
+
+    <section>
+      <h2>Registro</h2>
+      <ol id="log" aria-live="polite"></ol>
+    </section>
+  </div>
+</main>
+</body>
+</html>
