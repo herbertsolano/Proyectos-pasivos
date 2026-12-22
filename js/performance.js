@@ -1,58 +1,27 @@
-// Panel de rendimiento y diario de operaciones del bot.
+// Panel de rendimiento.
 import { drawChart } from './chart.js';
 import { groupItems, matchJournal, normalize, reconcile, returnPct, summarize, toCsv } from './stats.js';
 import { $, decimals, el, emptyRow, load, row, save, signClass } from './ui.js';
 
 const DAY = 86400e3;
 const CHUNK = 30 * DAY;
-const MAX_SEARCH_DAYS = 60;
-const MAX_SEARCHES = 5;
 const MAX_ROWS = 200;
 const CLOSED_BY = { SL: 'Stop', TP: 'Objetivo', USER: 'Manual', CLOSE_OUT: 'Cierre por margen', DEALER: 'Capital.com', SYSTEM: 'Sistema' };
 
-export function createPerformance({ api, exclusive, describe }) {
-  const journalKey = `capital-bot.journal.${api.accountId}`;
+export function createPerformance({ backend, describe }) {
+  const { api } = backend;
   const baseKey = `capital-bot.base.${api.accountId}`;
-  let journal = load(journalKey, []);
+  let loading = false;
   let view = null; // últimos datos cargados
 
-  // Se relee antes de escribir: otra pestaña puede haber anotado operaciones.
-  function recordOpen(trade) {
-    journal = [...load(journalKey, []).filter((j) => j.dealId !== trade.dealId), trade];
-    save(journalKey, journal);
-  }
-
-  // Busca precio, hora y motivo de cierre. La API solo admite rangos de un día.
-  async function findClose(entry) {
-    const end = Math.min(api.now(), entry.openedAt + MAX_SEARCH_DAYS * DAY);
-    for (let from = entry.openedAt - 60e3; from < end; from += DAY) {
-      const close = (await api.activity(entry.dealId, from, Math.min(from + DAY, end))).find(
-        (a) => a.type === 'POSITION' && a.status !== 'REJECTED'
-          && a.details?.direction && a.details.direction !== entry.side);
-      if (close) {
-        return { closedAt: Date.parse(`${close.dateUTC}Z`), exit: close.details.level, closedBy: close.source };
-      }
-    }
-    return { searches: (entry.searches ?? 0) + 1 };
-  }
-
-  async function resolveClosed(openIds) {
-    journal = load(journalKey, []);
-    for (const entry of journal) {
-      if (entry.closedAt || openIds.has(entry.dealId) || entry.searches >= MAX_SEARCHES) continue;
-      try {
-        recordOpen({ ...entry, ...await findClose(entry) });
-      } catch { /* se reintenta en la próxima recarga; queda avisado como pendiente */ }
-    }
-    return journal.filter((j) => !j.closedAt && !openIds.has(j.dealId)).length;
-  }
-
   async function reload() {
+    if (loading) return;
+    loading = true;
     $('perf').classList.add('loading');
     try {
       const account = await api.account();
       const positions = await api.positions();
-      const pending = await resolveClosed(new Set(positions.map((x) => x.position.dealId)));
+      const { entries, pending } = await backend.sync(positions);
       const now = api.now();
       const from = now - Number($('perf-period').value) * DAY;
       const base = load(baseKey, null);
@@ -67,13 +36,14 @@ export function createPerformance({ api, exclusive, describe }) {
       save(baseKey, check.base);
       view = {
         from, now, cash, check, skipped, pending, currency: account.currency,
-        items: items.filter((t) => t.at >= from), matched: matchJournal(items, journal),
+        items: items.filter((t) => t.at >= from), matched: matchJournal(items, entries),
       };
       $('perf-error').textContent = '';
       render();
     } catch (e) {
       $('perf-error').textContent = `No se ha podido actualizar el rendimiento: ${describe(e)}`;
     } finally {
+      loading = false;
       $('perf').classList.remove('loading');
     }
   }
@@ -161,7 +131,7 @@ export function createPerformance({ api, exclusive, describe }) {
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
 
-  $('perf-period').onchange = $('perf-refresh').onclick = () => exclusive(reload);
+  $('perf-period').onchange = $('perf-refresh').onclick = reload;
   $('perf-origin').onchange = $('perf-group').onchange = render;
   $('perf-export').onclick = exportCsv;
   let width = 0;
@@ -171,5 +141,5 @@ export function createPerformance({ api, exclusive, describe }) {
     render();
   }).observe($('perf'));
 
-  return { recordOpen, reload };
+  return { reload };
 }

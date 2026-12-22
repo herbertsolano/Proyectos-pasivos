@@ -1,13 +1,25 @@
-// Cliente de la API REST de Capital.com para navegador.
-// CORS solo permite GET y POST: por eso no hay DELETE/PUT (ver README).
+// Cliente de la API REST de Capital.com para navegador y para el Worker.
 export const HOSTS = {
   demo: 'https://demo-api-capital.backend-capital.com',
   live: 'https://api-capital.backend-capital.com',
 };
 
 const MIN_GAP_MS = 120; // límite oficial: 10 peticiones/s
+const parse = (text) => {
+  try { return JSON.parse(text); } catch { return null; }
+};
 const utc = (ms) => new Date(ms).toISOString().slice(0, 19);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const ERRORS = {
+  'error.invalid.api.key': 'API key no válida o inactiva.',
+  'error.invalid.details': 'Correo o contraseña de la API key incorrectos.',
+  'error.too-many.requests': 'Capital.com pide ir más despacio; se reintentará.',
+  'error.not-found.epic': 'Instrumento no encontrado.',
+  'sin-conexion': 'Sin conexión con Capital.com.',
+  'cuenta-cambiada': 'La cuenta activa en Capital.com ha cambiado.',
+};
+export const describe = (e) => ERRORS[e.code] ?? e.message;
 
 export class ApiError extends Error {
   constructor(status, code) {
@@ -19,16 +31,22 @@ export class ApiError extends Error {
 
 export class CapitalApi {
   #credentials;
-  #tokens = null;
+  #tokens;
   #login = null;
   #queue = Promise.resolve();
 
-  constructor({ env, apiKey, identifier, password }) {
+  // session y onSession permiten al Worker reutilizar la sesión entre ejecuciones.
+  // canDelete: los navegadores no pueden usar DELETE porque la API lo bloquea por CORS.
+  constructor({ env, apiKey, identifier, password, fetchOptions = {}, canDelete = false, session, onSession }) {
     this.env = env;
     this.base = `${HOSTS[env]}/api/v1`;
     this.#credentials = { apiKey, identifier, password };
+    this.fetchOptions = fetchOptions;
+    this.canDelete = canDelete;
+    this.#tokens = session?.tokens ?? null;
+    this.accountId = session?.accountId ?? null;
+    this.onSession = onSession;
     this.clockOffset = 0;
-    this.accountId = null;
   }
 
   now() {
@@ -45,16 +63,15 @@ export class CapitalApi {
         method,
         headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(20000),
+        ...this.fetchOptions,
       });
     } catch {
       throw new ApiError(0, 'sin-conexion');
     }
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, data?.errorCode ?? `http-${res.status}`);
-    return { data, headers: res.headers };
+    const text = await res.text().catch(() => '');
+    if (!res.ok) throw new ApiError(res.status, parse(text)?.errorCode ?? `http-${res.status}`);
+    return { text, headers: res.headers };
   }
 
   // Varias peticiones con la sesión caducada comparten un único login.
@@ -65,64 +82,72 @@ export class CapitalApi {
 
   async #doLogin() {
     const { apiKey, identifier, password } = this.#credentials;
-    const { data, headers } = await this.#fetch('POST', '/session', {
+    const { text, headers } = await this.#fetch('POST', '/session', {
       headers: { 'X-CAP-API-KEY': apiKey },
       body: { identifier, password, encryptedPassword: false },
     });
+    const data = parse(text);
     const cst = headers.get('CST');
     const token = headers.get('X-SECURITY-TOKEN');
     if (!cst || !token) throw new ApiError(0, 'sesion-sin-tokens');
+    if (data?.accountType !== 'CFD') throw new ApiError(0, `Tipo de cuenta no admitido: ${data?.accountType}.`);
     if (this.accountId && data.currentAccountId !== this.accountId) {
       throw new ApiError(401, 'cuenta-cambiada');
     }
     this.accountId = data.currentAccountId;
     this.#tokens = { CST: cst, 'X-SECURITY-TOKEN': token };
-    return data;
+    this.onSession?.({ tokens: this.#tokens, accountId: this.accountId });
   }
 
   // Un 401 significa que la petición se rechazó: se puede repetir tras el login.
   // Cualquier otro fallo NO se reintenta, para no duplicar órdenes.
-  async #request(method, path, body) {
+  async requestText(method, path, body) {
     if (!this.#tokens) await this.login();
     try {
-      return (await this.#fetch(method, path, { headers: this.#tokens, body })).data;
+      return (await this.#fetch(method, path, { headers: this.#tokens, body })).text;
     } catch (e) {
       if (e.status !== 401) throw e;
       await this.login();
-      return (await this.#fetch(method, path, { headers: this.#tokens, body })).data;
+      return (await this.#fetch(method, path, { headers: this.#tokens, body })).text;
     }
   }
 
+  async request(method, path, body) {
+    const data = parse(await this.requestText(method, path, body));
+    if (!data) throw new ApiError(0, 'respuesta-no-valida');
+    return data;
+  }
+
   async syncClock() {
-    const { data } = await this.#fetch('GET', '/time');
-    this.clockOffset = data.serverTime - Date.now();
+    const { text } = await this.#fetch('GET', '/time');
+    this.clockOffset = parse(text).serverTime - Date.now();
   }
 
   async account() {
-    const { accounts } = await this.#request('GET', '/accounts');
+    const { accounts } = await this.request('GET', '/accounts');
     const account = accounts.find((a) => a.accountId === this.accountId);
     if (!account) throw new ApiError(0, 'cuenta-no-encontrada');
     return account;
   }
 
   preferences() {
-    return this.#request('GET', '/accounts/preferences');
+    return this.request('GET', '/accounts/preferences');
   }
 
   async positions() {
-    return (await this.#request('GET', '/positions')).positions;
+    return (await this.request('GET', '/positions')).positions;
   }
 
   market(epic) {
-    return this.#request('GET', `/markets/${encodeURIComponent(epic)}`);
+    return this.request('GET', `/markets/${encodeURIComponent(epic)}`);
   }
 
   async search(term) {
-    return (await this.#request('GET', `/markets?searchTerm=${encodeURIComponent(term)}`)).markets;
+    return (await this.request('GET', `/markets?searchTerm=${encodeURIComponent(term)}`)).markets;
   }
 
   async prices(epic, resolution, max) {
-    const { prices } = await this.#request(
+    const { prices } = await this.request(
       'GET', `/prices/${encodeURIComponent(epic)}?resolution=${resolution}&max=${max}`);
     return prices
       .map((p) => ({
@@ -135,26 +160,33 @@ export class CapitalApi {
   }
 
   async transactions(from, to) {
-    return (await this.#request('GET', `/history/transactions?from=${utc(from)}&to=${utc(to)}`)).transactions;
+    return (await this.request('GET', `/history/transactions?from=${utc(from)}&to=${utc(to)}`)).transactions;
   }
 
   // El rango máximo que admite la API es de un día.
   async activity(dealId, from, to) {
-    return (await this.#request(
+    return (await this.request(
       'GET', `/history/activity?detailed=true&dealId=${encodeURIComponent(dealId)}&from=${utc(from)}&to=${utc(to)}`)).activities;
   }
 
-  // Envía la orden y espera su confirmación. Un 200 en el POST no garantiza la apertura.
-  async order(body) {
-    const { dealReference } = await this.#request('POST', '/positions', body);
+  // Un 200 al enviar no garantiza el resultado: hay que consultar la confirmación.
+  async #confirm({ dealReference }) {
     for (let i = 0; i < 6; i++) {
       await sleep(700);
       try {
-        return await this.#request('GET', `/confirms/${encodeURIComponent(dealReference)}`);
+        return await this.request('GET', `/confirms/${encodeURIComponent(dealReference)}`);
       } catch {
         // Aún sin confirmar, o fallo de red: se vuelve a consultar, nunca a enviar.
       }
     }
     return { dealReference, dealStatus: 'UNCONFIRMED' };
+  }
+
+  async order(body) {
+    return this.#confirm(await this.request('POST', '/positions', body));
+  }
+
+  async closeDeal(dealId) {
+    return this.#confirm(await this.request('DELETE', `/positions/${encodeURIComponent(dealId)}`));
   }
 }

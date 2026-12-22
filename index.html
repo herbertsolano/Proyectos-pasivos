@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src https://demo-api-capital.backend-capital.com https://api-capital.backend-capital.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src https://demo-api-capital.backend-capital.com https://api-capital.backend-capital.com https://*.workers.dev; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Bot de trading · Capital.com</title>
@@ -22,18 +22,30 @@
   <section id="login">
     <h2>Conectar con Capital.com</h2>
     <form id="login-form">
+      <label>Dónde funciona el bot
+        <select name="mode">
+          <option value="local">En esta pestaña</option>
+          <option value="remote">24/7 en Cloudflare</option>
+        </select>
+      </label>
       <label>Cuenta
         <select name="env">
           <option value="demo">Demo</option>
           <option value="live">Real</option>
         </select>
       </label>
-      <label>Correo de Capital.com <input name="identifier" type="email" autocomplete="username" required></label>
-      <label>API key <input name="apiKey" type="password" autocomplete="off" required></label>
-      <label>Contraseña de la API key <input name="password" type="password" autocomplete="current-password" required></label>
+      <fieldset id="capital-fields" class="wide">
+        <label>Correo de Capital.com <input name="identifier" type="email" autocomplete="username" required></label>
+        <label>API key <input name="apiKey" type="password" autocomplete="off" required></label>
+        <label>Contraseña de la API key <input name="password" type="password" autocomplete="current-password" required></label>
+      </fieldset>
+      <fieldset id="remote-fields" class="wide" hidden disabled>
+        <label>Dirección del bot <input name="botUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="capital-bot.….workers.dev" required></label>
+        <label>Contraseña del bot <input name="botPassword" type="password" autocomplete="current-password" required></label>
+      </fieldset>
       <button class="primary">Conectar</button>
     </form>
-    <p class="hint">Las claves solo se envían a Capital.com y no se guardan: al recargar la página hay que volver a escribirlas.</p>
+    <p id="login-hint" class="hint"></p>
     <p id="login-error" class="error" role="alert"></p>
   </section>
 
@@ -83,7 +95,8 @@
         <button id="toggle" class="primary">Iniciar bot</button>
         <button id="backtest">Probar con histórico</button>
       </div>
-      <p class="hint">El bot opera mientras esta pestaña esté abierta y el equipo encendido. El stop y el objetivo quedan en Capital.com aunque la cierres.</p>
+      <p id="notice" class="error" role="alert"></p>
+      <p id="mode-hint" class="hint"></p>
     </section>
 
     <section id="bt" hidden>

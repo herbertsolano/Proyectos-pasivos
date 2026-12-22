@@ -1,0 +1,12 @@
+{
+  "name": "capital-bot",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "vars": { "ALLOWED_ORIGIN": "https://herbertsolano.github.io" },
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "Bot" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bot"] }],
+  "triggers": { "crons": ["* * * * *"] }
+}
