@@ -3,9 +3,15 @@ import { describe } from './api.js';
 import { RESOLUTIONS, closedCandles, planOrder, signals } from './strategy.js';
 
 export const ALLOWED_TYPES = ['CURRENCIES', 'INDICES', 'COMMODITIES', 'CRYPTOCURRENCIES'];
-export const MAX_EPICS = 5;
+export const MAX_EPICS = 30;
 export const DEFAULTS = {
-  epics: ['GOLD', 'US500'], strategy: 'ema', resolution: 'HOUR',
+  epics: [
+    'US500', 'US100', 'US30', 'DE40', 'UK100', 'FR40', 'J225', 'HK50', // índices
+    'GOLD', 'SILVER', 'OIL_CRUDE', 'NATURALGAS', // materias primas
+    'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', // divisas
+    'BTCUSD', 'ETHUSD', 'XRPUSD', // criptomonedas
+  ],
+  strategy: 'ema', resolution: 'HOUR',
   riskPct: 1, dailyLossPct: 3, maxPositions: 2, atrMult: 2, rr: 2,
 };
 const LIMITS = {
@@ -13,6 +19,7 @@ const LIMITS = {
 };
 const MAX_LOG = 300;
 const MAX_LOGIN_FAILURES = 12;
+const RETRY_MS = 30e3;
 const amount = (n) => n.toFixed(2);
 
 // Devuelve solo los campos conocidos y dentro de sus límites, o lanza un error.
@@ -94,15 +101,17 @@ export class Engine {
     return day.equity > 0 ? (equity / day.equity - 1) * 100 : 0;
   }
 
+  // Devuelve true si quedan instrumentos por revisar.
   async tick() {
     const login = this.store.get('login', null);
     if (login && this.api.now() < login.retryAt) return;
     try {
       await this.refresh();
       if (login) this.store.set('login', null);
-      if (this.running) await this.#trade();
+      const pending = this.running && await this.#trade();
       await this.journal.resolve(this.positions);
       this.store.set('lastTick', this.api.now());
+      return pending;
     } catch (e) {
       if (e.code === 'cuenta-cambiada') return this.stop(`Bot detenido: ${describe(e)}`);
       this.log(describe(e), 'down');
@@ -126,7 +135,7 @@ export class Engine {
     const first = this.checksPerTick < epics.length ? this.store.get('next', 0) % epics.length : 0;
     let checks = 0;
     for (let i = 0; i < epics.length && checks < this.checksPerTick; i++) {
-      if (!this.running) return;
+      if (!this.running) return false;
       const index = (first + i) % epics.length;
       if (!this.#isDue(epics[index])) continue;
       checks++;
@@ -138,11 +147,12 @@ export class Engine {
         this.log(`${epics[index]}: ${describe(e)}`, 'down');
       }
     }
+    return this.running && epics.some((epic) => this.#isDue(epic));
   }
 
   #progress(epic, changes) {
     const all = this.store.get('progress', {});
-    const state = { slot: null, tries: 0, seen: null, ...all[epic], ...changes };
+    const state = { slot: null, tries: 0, retryAt: 0, seen: null, ...all[epic], ...changes };
     if (changes) this.store.set('progress', { ...all, [epic]: state });
     return state;
   }
@@ -151,15 +161,15 @@ export class Engine {
   #isDue(epic) {
     const slot = Math.floor((this.api.now() - 5000) / Math.min(RESOLUTIONS[this.config.resolution], 3600e3));
     const state = this.#progress(epic);
-    if (state.slot !== slot) this.#progress(epic, { slot, tries: 5 });
-    return state.slot !== slot || state.tries > 0;
+    if (state.slot !== slot) this.#progress(epic, { slot, tries: 5, retryAt: 0 });
+    return state.slot !== slot || (state.tries > 0 && this.api.now() >= state.retryAt);
   }
 
   async #check(epic) {
     const { resolution } = this.config;
     const ms = RESOLUTIONS[resolution];
     const { seen, tries } = this.#progress(epic);
-    this.#progress(epic, { tries: tries - 1 });
+    this.#progress(epic, { tries: tries - 1, retryAt: this.api.now() + RETRY_MS });
     const candles = closedCandles(await this.api.prices(epic, resolution, 500), resolution, this.api.now());
     const last = candles.at(-1);
     if (!last || (seen !== null && last.t <= seen)) return;

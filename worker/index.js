@@ -2,7 +2,7 @@
 // (demo y real): solo existe una instancia de cada uno, así que no puede duplicar órdenes.
 import { DurableObject } from 'cloudflare:workers';
 import { ApiError, CapitalApi, describe } from '../js/api.js';
-import { Engine } from '../js/engine.js';
+import { Engine, MAX_EPICS } from '../js/engine.js';
 import { Journal } from '../js/journal.js';
 
 const ENVS = ['demo', 'live'];
@@ -35,14 +35,15 @@ export class Bot extends DurableObject {
     return this.#engine;
   }
 
+  // Devuelve true si quedan instrumentos por revisar.
   async tick(name) {
-    if (missingSecrets(this.env).length) return;
+    if (missingSecrets(this.env).length) return false;
     const engine = this.#open(name);
-    if (!engine.running && !engine.journal.hasOpen()) return;
-    if (this.ticking) return;
+    if (!engine.running && !engine.journal.hasOpen()) return false;
+    if (this.ticking) return false;
     this.ticking = true;
     try {
-      await engine.exclusive(() => engine.tick());
+      return await engine.exclusive(() => engine.tick());
     } finally {
       this.ticking = false;
     }
@@ -101,6 +102,11 @@ async function samePassword(given, expected) {
 
 const bot = (env, name) => env.BOT.getByName(name, { locationHint: 'weur' });
 
+// Cada llamada es una ejecución aparte, con su propio límite de procesador.
+async function runDue(stub, name) {
+  for (let i = 0; i < MAX_EPICS && await stub.tick(name); i++);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -133,6 +139,6 @@ export default {
   },
 
   async scheduled(controller, env) {
-    await Promise.allSettled(ENVS.map((name) => bot(env, name).tick(name)));
+    await Promise.allSettled(ENVS.map((name) => runDue(bot(env, name), name)));
   },
 };

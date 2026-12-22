@@ -30,6 +30,8 @@ Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. El 
 
 ## Cómo opera
 
+- Vienen 20 instrumentos por defecto: 8 índices, 4 materias primas, 5 divisas y 3 criptomonedas. Al conectar, la web quita los que tu cuenta no ofrezca.
+- **Posiciones a la vez** limita cuántas puede tener abiertas en total, aunque vigile los 20.
 - Revisa cada vela cerrada. Solo compra por encima de la EMA 200 y solo vende por debajo.
 - Entradas: cruce EMA 9/21, o RSI 14 saliendo de 30/70.
 - Toda orden lleva stop (× ATR 14) y objetivo. El tamaño sale del riesgo por operación.
@@ -45,7 +47,7 @@ Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. El 
 ## Límites
 
 - En modo pestaña solo funciona con ella abierta y el equipo encendido. No uses los dos modos a la vez en la misma cuenta.
-- En 24/7 revisa un instrumento por minuto (máximo 5). Si se supera un límite gratuito de Cloudflare, el bot falla hasta que se renueva; las posiciones conservan su stop y su objetivo.
+- Máximo 30 instrumentos. En 24/7, si se supera un límite gratuito de Cloudflare, el bot falla hasta que se renueva; las posiciones conservan su stop y su objetivo.
 - En modo pestaña la API bloquea `DELETE` y `PUT` (CORS): **Cerrar** envía una orden opuesta, y requiere el modo de cobertura desactivado.
 - Usa la cuenta activa por defecto en Capital.com.
 - No admite acciones.

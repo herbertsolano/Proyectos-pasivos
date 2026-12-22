@@ -142,6 +142,12 @@ export class CapitalApi {
     return this.request('GET', `/markets/${encodeURIComponent(epic)}`);
   }
 
+  // De una lista (máximo 50), los instrumentos que existen en esta cuenta.
+  async existing(epics) {
+    const { marketDetails } = await this.request('GET', `/markets?epics=${epics.map(encodeURIComponent).join(',')}`);
+    return (marketDetails ?? []).map((m) => m.instrument.epic);
+  }
+
   async search(term) {
     return (await this.request('GET', `/markets?searchTerm=${encodeURIComponent(term)}`)).markets;
   }

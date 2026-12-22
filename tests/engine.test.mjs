@@ -79,10 +79,32 @@ test('no opera con la pérdida diaria alcanzada ni parado', async () => {
   }
 });
 
-test('con una revisión por ciclo pasa por todos los instrumentos', async () => {
-  const { api, engine } = setup({ checksPerTick: 1, epics: ['A', 'B', 'C'] });
-  for (let i = 0; i < 4; i++) await engine.tick();
-  assert.deepEqual(api.checked, ['A', 'B', 'C']);
+test('de uno en uno pasa por los 20 y espacia los reintentos', async () => {
+  const { api, engine, close } = setup({ checksPerTick: 1, epics: DEFAULTS.epics });
+  const round = async () => {
+    api.checked = [];
+    let ticks = 1;
+    while (await engine.tick()) ticks++;
+    return ticks;
+  };
+  assert.equal(DEFAULTS.epics.length, 20);
+  assert.equal(await round(), 20);
+  assert.deepEqual([...api.checked].sort(), [...DEFAULTS.epics].sort());
+  await round();
+  assert.equal(api.checked.length, 0); // nada nuevo hasta el siguiente cierre
+
+  const { prices } = api;
+  api.prices = async (epic) => { api.checked.push(epic); return []; }; // vela aún sin publicar
+  api.time = close + 6000;
+  await round();
+  assert.equal(api.checked.length, 20);
+  await round();
+  assert.equal(api.checked.length, 0); // no gasta los reintentos de golpe
+  api.time += 60e3;
+  api.prices = prices;
+  await round();
+  assert.equal(api.checked.length, 20);
+  assert.equal(new Set(api.orders.map((o) => o.epic)).size, api.orders.length);
 });
 
 test('espacia los inicios de sesión fallidos y acaba parando', async () => {
@@ -123,7 +145,7 @@ test('el diario busca el cierre por partes y sin salirse del límite de un día'
 
 test('rechaza configuraciones no válidas', () => {
   assert.deepEqual(validateConfig({ ...DEFAULTS, extra: 1 }), DEFAULTS);
-  for (const bad of [{ epics: [] }, { epics: ['a/b'] }, { epics: ['A', 'B', 'C', 'D', 'E', 'F'] }, { riskPct: 6 },
+  for (const bad of [{ epics: [] }, { epics: ['a/b'] }, { epics: Array.from({ length: 31 }, (_, i) => `E${i}`) }, { riskPct: 6 },
     { riskPct: '1' }, { rr: NaN }, { resolution: 'toString' }, { strategy: 'x' }]) {
     assert.throws(() => validateConfig({ ...DEFAULTS, ...bad }));
   }

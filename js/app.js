@@ -15,11 +15,18 @@ let backend = null;
 let view = null; // último estado recibido del bot
 let performance = null;
 let performanceStale = 0; // consultas en las que hay que recargar el rendimiento
-let config = { ...DEFAULTS, ...load(CONFIG_KEY, {}) };
+let config = withDefaults(load(CONFIG_KEY, {}));
 let busy = false;
 let pollFailed = false;
 let latest = 0;
 let wakeLock = null;
+
+// Quien aún tenga los dos instrumentos iniciales recibe la lista nueva.
+function withDefaults(saved) {
+  const merged = { ...DEFAULTS, ...saved };
+  if (merged.epics.join() === 'GOLD,US500') merged.epics = DEFAULTS.epics;
+  return merged;
+}
 
 const money = (n) => `${decimals(n)} ${view.account.currency}`;
 
@@ -67,6 +74,22 @@ function renderEpicsChange() {
   }
   save(CONFIG_KEY, config);
   renderConfig();
+}
+
+// Quita los que Capital.com no ofrece en esta cuenta (depende del país).
+async function removeUnavailable() {
+  const existing = await backend.api.existing(config.epics).catch(() => []);
+  const missing = config.epics.filter((epic) => !existing.includes(epic));
+  if (!existing.length || !missing.length) return;
+  config.epics = config.epics.filter((epic) => existing.includes(epic));
+  renderEpicsChange();
+  notify(`No disponibles en tu cuenta, quitados de la lista: ${missing.join(', ')}.`);
+}
+
+async function addDefaults() {
+  config.epics = [...new Set([...config.epics, ...DEFAULTS.epics])];
+  renderEpicsChange();
+  await removeUnavailable();
 }
 
 async function search() {
@@ -246,7 +269,7 @@ $('login-form').onsubmit = async (event) => {
       ? RemoteBackend.connect({ env: data.env, url: data.botUrl, password: data.botPassword })
       : LocalBackend.connect(data));
     const first = await backend.connected();
-    if (first.config) config = { ...first.config };
+    if (first.config) config = first.running ? { ...first.config } : withDefaults(first.config);
     if (backend.remote) save(REMOTE_KEY, backend.address);
     show(first);
     form.reset();
@@ -261,6 +284,7 @@ $('login-form').onsubmit = async (event) => {
       ? 'El bot sigue funcionando en Cloudflare aunque cierres esta página.'
       : 'El bot opera mientras esta pestaña esté abierta y el equipo encendido. El stop y el objetivo quedan en Capital.com aunque la cierres.';
     renderConfig();
+    if (!view.running) await removeUnavailable();
     performance = createPerformance({ backend, describe });
     performance.reload();
     const ticker = new Worker(new URL('./ticker.js', import.meta.url));
@@ -280,6 +304,7 @@ $('toggle').onclick = async () => {
 };
 $('backtest').onclick = runBacktest;
 $('search-btn').onclick = search;
+$('defaults').onclick = addDefaults;
 $('search').onkeydown = (event) => {
   if (event.key === 'Enter') { event.preventDefault(); search(); }
 };
