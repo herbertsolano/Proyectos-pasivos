@@ -17,6 +17,8 @@ let performance = null;
 let performanceStale = 0; // consultas en las que hay que recargar el rendimiento
 let config = { ...DEFAULTS, ...load(CONFIG_KEY, {}) };
 let busy = false;
+let pollFailed = false;
+let latest = 0;
 let wakeLock = null;
 
 const money = (n) => `${decimals(n)} ${view.account.currency}`;
@@ -139,20 +141,31 @@ function positionRow({ position: p, market: m }) {
   return row;
 }
 
+// Si se cruzan dos peticiones, solo se muestra la última: una respuesta vieja no pisa a otra nueva.
+async function update(fn) {
+  const id = ++latest;
+  const next = await fn();
+  if (id !== latest) return;
+  show(next);
+  keepAwake();
+}
+
 async function act(fn) {
-  try {
-    notify();
-    show(await fn());
-    keepAwake();
-  } catch (e) {
-    notify(describe(e));
-  }
+  notify();
+  try { await update(fn); } catch (e) { notify(describe(e)); }
 }
 
 async function poll() {
   if (busy) return;
   busy = true;
-  await act(() => backend.poll());
+  try {
+    await update(() => backend.poll());
+    if (pollFailed) notify();
+    pollFailed = false;
+  } catch (e) {
+    notify(describe(e));
+    pollFailed = true;
+  }
   if (performanceStale > 0) {
     performanceStale--;
     await performance.reload();
