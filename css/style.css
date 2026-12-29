@@ -178,7 +178,7 @@ svg text.time { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke:
 #perf.loading .chart, #perf.loading table, #perf.loading dl, #perf.loading #perf-net { opacity: .5; }
 
 /* Estrategia */
-#setup { grid-template-columns: 340px minmax(0, 1fr); }
+#setup { grid-template-columns: 376px minmax(0, 1fr); }
 #setup section { overflow: auto; }
 #config fieldset { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 10px; }
 #config label { display: grid; gap: 2px; color: var(--muted); }

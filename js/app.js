@@ -58,7 +58,7 @@ async function update(fn) {
 }
 
 function render() {
-  const { running, lastTick, account, day, log } = app.view;
+  const { running, lastTick, account, day, log, brake } = app.view;
   const { balance, available, profitLoss } = account.balance;
   $('metrics').replaceChildren(...[
     [`Saldo (${account.currency})`, number(balance)], ['Disponible', number(available)],
@@ -67,8 +67,9 @@ function render() {
 
   const stale = running && lastTick && app.backend.api.now() - lastTick > STALE_MS;
   const time = lastTick ? `, revisado a las ${new Date(lastTick).toLocaleTimeString('es', { timeStyle: 'short' })}` : '';
-  $('bot-badge').textContent = !running ? 'Bot detenido' : `${stale ? 'Sin actividad' : 'Bot activo'}${time}`;
-  $('bot-badge').className = !running ? '' : stale ? 'stale' : 'on';
+  $('bot-badge').textContent = !running ? 'Bot detenido' : `${stale ? 'Sin actividad' : brake ? 'Bot en pausa' : 'Bot activo'}${time}`;
+  $('bot-badge').className = !running ? '' : stale || brake ? 'stale' : 'on';
+  $('bot-badge').title = running && brake ? `En pausa por ${brake}` : '';
   $('toggle').textContent = running ? 'Detener bot' : 'Iniciar bot';
   $('toggle').className = running ? 'stop' : 'primary';
   $('app').classList.toggle('running', running);
@@ -100,7 +101,7 @@ function toggle() {
   let config;
   try { config = validateConfig(app.config); } catch (e) { return app.notify(e.message); }
   if (app.backend.api.env === 'live' && !confirm(
-    `Vas a operar con DINERO REAL.\nRiesgo por operación: ${config.riskPct} %. Pérdida máxima diaria: ${config.dailyLossPct} %. Hasta ${config.maxTrades} operaciones al día.\n¿Iniciar el bot?`)) return;
+    `Vas a operar con DINERO REAL.\nRiesgo por operación: ${config.riskPct} %. Deja de abrir si pierde un ${config.dailyLossPct} % en el día o un ${config.weeklyLossPct} % en la semana. Hasta ${config.maxTrades} operaciones al día.\n¿Iniciar el bot?`)) return;
   return app.act(() => app.backend.start(config));
 }
 

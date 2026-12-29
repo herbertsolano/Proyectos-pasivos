@@ -79,6 +79,72 @@ test('no opera con la pérdida diaria alcanzada ni parado', async () => {
   }
 });
 
+test('pérdida semanal: frena hasta el lunes aunque cambie el día, y sirve para un bot anterior', async () => {
+  const ctx = setup();
+  const { api, store, engine } = ctx;
+  const monday = Date.parse('2026-03-02T00:00Z');
+  store.set('config', { ...store.get('config'), dailyLossPct: 20 });
+  const at = async (time, equity) => { api.time = time; api.equity = equity; await engine.refresh(); return engine.snapshot().brake; };
+  store.set('day', { date: '2026-03-02', equity: 1000, trades: 2 }); // guardado por la versión anterior
+  assert.equal(await at(monday + 9 * H, 990), null);
+  assert.deepEqual([engine.snapshot().trades, store.get('day').weekEquity], [2, 1000]);
+  assert.equal(await at(monday + 2 * DAY, 941), null);
+  assert.match(await at(monday + 3 * DAY, 940), /semanal del 6 %, hasta el lunes/);
+  assert.match(await at(monday + 7 * DAY - 1, 935), /semanal/); // domingo
+  assert.equal(await at(monday + 7 * DAY, 935), null);
+  assert.equal(store.get('day').weekEquity, 935);
+});
+
+test('racha de pérdidas: descansa 24 h, vuelve a contar desde cero y no abre mientras tanto', async () => {
+  const ctx = setup();
+  const { api, store, engine, close } = ctx;
+  const trade = (hoursAgo, win, side = 'BUY') => ({
+    dealId: `d${hoursAgo}`, side, entry: 100, exit: (side === 'BUY') === win ? 101 : 99,
+    openedAt: close - hoursAgo * H - H, closedAt: close - hoursAgo * H,
+  });
+  const pause = (list, max = 3) => { store.set('journal', list); return engine.journal.pausedUntil(max); };
+  assert.equal(pause([trade(5, false), trade(4, false, 'SELL')]), 0);
+  assert.equal(pause([trade(5, false), trade(4, true), trade(3, false), trade(2, false)]), 0);
+  const three = [trade(3, false), trade(5, false), trade(4, false, 'SELL')]; // en cualquier orden
+  assert.equal(pause(three), close + 21 * H);
+  assert.equal(pause([...three, trade(1, false)]), close + 21 * H); // cerrada durante el descanso
+  const old = [trade(40, false), trade(39, false), trade(38, false)];
+  assert.equal(pause([...old, trade(3, false), trade(2, false)]), close - 14 * H); // ya pasó: cuenta de nuevo
+
+  engine.start({ ...DEFAULTS, epics: ['GOLD'], maxLosses: 3, timeZone: 'UTC' });
+  // La tercera pérdida se descubre en el mismo ciclo en que llega una señal de compra.
+  const { closedAt, exit, ...open } = trade(1, false);
+  store.set('journal', [trade(3, false), trade(2, false), open]);
+  api.open = [{ position: { dealId: 'd1' }, market: { epic: 'SILVER' } }];
+  api.activity = async () => [{
+    type: 'POSITION', status: 'ACCEPTED', source: 'SL', dateUTC: new Date(close).toISOString().slice(0, 23),
+    details: { direction: 'SELL', level: 99 },
+  }];
+  await engine.tick();
+  assert.equal(engine.snapshot().brake, null);
+  api.open = [];
+  api.time = close + 6000;
+  await engine.tick();
+  assert.equal(api.orders.length, 0);
+  assert.match(engine.snapshot().brake, /^3 pérdidas seguidas, hasta el /);
+  const log = store.get('log').map((x) => x.message);
+  assert.match(log[0], /GOLD: señal de compra no ejecutada: en pausa por 3 pérdidas/);
+  assert.match(log[1], /^En pausa por 3 pérdidas seguidas/);
+  api.time = close + DAY;
+  assert.equal(engine.snapshot().brake, null);
+});
+
+test('si falla la búsqueda de cierres sigue operando y lo avisa', async () => {
+  const { api, store, engine, close } = setup();
+  api.activity = async () => { throw Object.assign(new Error('historial caído'), { status: 500 }); };
+  store.set('journal', [{ dealId: 'x', side: 'BUY', entry: 1, openedAt: close - 5 * H }]);
+  await engine.tick();
+  api.time = close + 6000;
+  await engine.tick();
+  assert.equal(api.orders.length, 1);
+  assert.match(store.get('log')[0].message, /historial caído/);
+});
+
 test('respeta el máximo de operaciones del día, aunque se reinicie, y lo renueva al día siguiente', async () => {
   const run = async (ctx, epics, changes = {}) => {
     ctx.engine.start({ ...DEFAULTS, epics, maxPositions: 10, ...changes });
@@ -124,7 +190,7 @@ test('solo abre dentro del horario, en la zona elegida', async () => {
 
 test('un bot iniciado con la versión anterior sigue con los límites por defecto', async () => {
   const { api, store, engine, close } = setup();
-  const { maxTrades, openFrom, openTo, timeZone, ...old } = DEFAULTS;
+  const { maxTrades, weeklyLossPct, maxLosses, openFrom, openTo, timeZone, ...old } = DEFAULTS;
   store.set('config', { ...old, epics: ['GOLD'] });
   store.set('day', { date: new Date(api.time).toISOString().slice(0, 10), equity: 1000 });
   await engine.tick();

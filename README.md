@@ -42,11 +42,13 @@ Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. Con
 
 - Vienen 20 instrumentos por defecto: 8 índices, 4 materias primas, 5 divisas y 3 criptomonedas. Al conectar, la web quita los que tu cuenta no ofrezca.
 - **Posiciones a la vez** limita cuántas puede tener abiertas en total, aunque vigile los 20. **Operaciones al día** limita cuántas abre el bot en un día UTC (5 por defecto); las que abras tú no cuentan.
+- **Pérdida diaria / semanal**: al perder ese % del saldo (3 y 6 por defecto) no abre más hasta el día o el lunes siguiente (UTC).
+- **Pérdidas seguidas**: tras esa racha de operaciones del bot (5 por defecto) descansa 24 horas y vuelve a contar desde cero.
 - **Abrir desde / hasta** es el horario para abrir, en la hora del equipo desde el que lo inicias. Horas iguales: todo el día. Puede cruzar la medianoche. Fuera de él no cierra nada.
 - Revisa cada vela cerrada. Solo compra por encima de la EMA 200 y solo vende por debajo.
 - Entradas: cruce EMA 9/21, o RSI 14 saliendo de 30/70.
 - Toda orden lleva stop (× ATR 14) y objetivo. El tamaño sale del riesgo por operación.
-- No abre si se alcanza la pérdida diaria (día UTC), se llega al máximo de operaciones, es fuera de horario, ya hay posición en ese instrumento o el spread supera el 20 % del stop.
+- No abre si está en pausa por pérdidas, se llega al máximo de operaciones, es fuera de horario, ya hay posición en ese instrumento o el spread supera el 20 % del stop.
 
 ## Prueba con histórico
 
@@ -54,12 +56,17 @@ Usa hasta 3000 velas por instrumento. El veredicto mira si la media por operaci�
 
 | Veredicto | Significa |
 |---|---|
-| Supera el equilibrio | Ganó con claridad en ese histórico |
+| Supera el equilibrio | Ganó con claridad en ese histórico y en los 8 casos de resistencia |
+| Frágil | Ganó con claridad, pero pierde en alguno de los 8 casos |
 | Pierde | Perdió con claridad |
 | Puede ser azar | La diferencia no basta para decirlo |
 | Pocos datos | Menos de 30 operaciones |
 
-El mínimo de aciertos para no perder es 1 / (1 + objetivo): con objetivo 2, un 33 %.
+**Resistencia** repite la prueba con el doble de spread, con el stop y el objetivo un 25 % más cortos y más largos, y en cada tercio del histórico. Ganar en los 8 casos no demuestra nada por sí solo; perder en alguno es mala señal.
+
+La tasa nocturna es la que publica Capital.com hoy (`overnightFee`, % diario sobre el valor de la posición), aplicada a cada noche. Las que serían a favor no se suman.
+
+El mínimo de aciertos para no perder, sin contar costes, es 1 / (1 + objetivo): con objetivo 2, un 33 %.
 
 ## Rendimiento
 
@@ -75,7 +82,7 @@ El mínimo de aciertos para no perder es 1 / (1 + objetivo): con objetivo 2, un 
 - En modo pestaña la API bloquea `DELETE` y `PUT` (CORS): **Cerrar** envía una orden opuesta, y requiere el modo de cobertura desactivado.
 - Usa la cuenta activa por defecto en Capital.com.
 - No admite acciones.
-- «Hoy» y la pérdida diaria se miden sobre el saldo: un ingreso o una retirada ese día los altera.
+- «Hoy» y las pérdidas diaria y semanal se miden sobre el saldo: un ingreso o una retirada los altera.
 
 Operar con CFD puede hacerte perder dinero. Ninguna estrategia incluida garantiza beneficios.
 

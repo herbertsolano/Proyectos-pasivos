@@ -145,9 +145,21 @@ export function planOrder({ side, stopDist, rr, riskPct, equity, available, mark
   return { size, entry, stopLevel, profitLevel, risk: size * riskPerUnit };
 }
 
-// Simula una operación a la vez. Entra en la apertura siguiente, con spread incluido.
-// Respeta el horario. Si una vela toca stop y objetivo, cuenta como stop. Resultado en R (1 R = lo arriesgado).
+// Parte del valor de la posición que cobra Capital.com por las noches entre dos momentos.
+// La tasa es un % por noche; negativa: se paga. Las que serían a favor no se suman: pueden cambiar.
+export function nightCost({ longRate, shortRate, swapChargeTimestamp, swapChargeInterval } = {}, dir, from, to) {
+  const rate = dir === 1 ? longRate : shortRate;
+  const ms = swapChargeInterval * 60e3;
+  if (!(rate < 0 && ms > 0)) return 0;
+  const charges = (t) => Math.floor((t - swapChargeTimestamp) / ms);
+  return ((charges(to) - charges(from)) * -rate) / 100;
+}
+
+// Simula una operación a la vez. Entra en la apertura siguiente y respeta el horario. Cuenta el spread
+// (× `spread`) y las noches (`overnight`: overnightFee de Capital.com). Si una vela toca stop y objetivo,
+// cuenta como stop. Resultado en R (1 R = lo arriesgado).
 export function backtest(candles, params) {
+  const { rr, spread = 1, overnight } = params;
   const sig = signals(candles, params);
   const trades = [];
   let pos = null;
@@ -156,26 +168,48 @@ export function backtest(candles, params) {
     const prev = sig[i - 1];
     if (!pos && prev.side && inSchedule(params, c.t) && c.open.ask - c.open.bid <= prev.stopDist * MAX_SPREAD_RATIO) {
       const dir = prev.side === 'BUY' ? 1 : -1;
-      const entry = dir === 1 ? c.open.ask : c.open.bid;
+      const entry = dir === 1 ? c.open.bid + (c.open.ask - c.open.bid) * spread : c.open.bid;
       pos = {
-        dir, entry, dist: prev.stopDist,
-        stop: entry - dir * prev.stopDist, target: entry + dir * prev.stopDist * params.rr,
+        dir, entry, dist: prev.stopDist, since: c.t,
+        stop: entry - dir * prev.stopDist, target: entry + dir * prev.stopDist * rr,
       };
     }
     if (!pos) continue;
-    const quote = pos.dir === 1 ? 'bid' : 'ask';
-    const worst = pos.dir === 1 ? c.low[quote] : c.high[quote];
-    const best = pos.dir === 1 ? c.high[quote] : c.low[quote];
+    const quote = pos.dir === 1 ? ({ bid }) => bid : ({ bid, ask }) => bid + (ask - bid) * spread;
+    const [worst, best] = pos.dir === 1 ? [quote(c.low), quote(c.high)] : [quote(c.high), quote(c.low)];
     let exit = null;
     if ((worst - pos.stop) * pos.dir <= 0) {
-      exit = (c.open[quote] - pos.stop) * pos.dir < 0 ? c.open[quote] : pos.stop;
+      exit = (quote(c.open) - pos.stop) * pos.dir < 0 ? quote(c.open) : pos.stop;
     } else if ((best - pos.target) * pos.dir >= 0) {
       exit = pos.target;
     }
     if (exit !== null) {
-      trades.push({ kind: 'trade', amount: ((exit - pos.entry) * pos.dir) / pos.dist, at: c.t });
+      const cost = nightCost(overnight, pos.dir, pos.since, c.t) * pos.entry;
+      trades.push({ kind: 'trade', amount: ((exit - pos.entry) * pos.dir - cost) / pos.dist, at: c.t });
       pos = null;
     }
   }
   return summarize(trades);
+}
+
+// Prueba de resistencia: [tus ajustes, ...casos]. Una estrategia que solo gana con unos valores
+// exactos, o en una sola época, probablemente acertó por suerte.
+const VARIANTS = [
+  ['Doble de spread', { spread: 2 }],
+  ['Stop un 25 % más corto', { atrMult: 0.75 }], ['Stop un 25 % más largo', { atrMult: 1.25 }],
+  ['Objetivo un 25 % más cerca', { rr: 0.75 }], ['Objetivo un 25 % más lejos', { rr: 1.25 }],
+];
+const PERIODS = ['Primer tercio del histórico', 'Segundo tercio', 'Último tercio'];
+export function stressTest(candles, params) {
+  const base = backtest(candles, params);
+  const from = candles[Math.min(TREND_PERIOD, candles.length - 1)].t; // antes no puede haber señales
+  const length = (candles.at(-1).t - from + 1) / PERIODS.length;
+  return [
+    { name: 'Tus ajustes', ...base },
+    ...VARIANTS.map(([name, factors]) => {
+      const changed = Object.entries(factors).map(([key, factor]) => [key, (params[key] ?? 1) * factor]);
+      return { name, ...backtest(candles, { ...params, ...Object.fromEntries(changed) }) };
+    }),
+    ...PERIODS.map((name, i) => ({ name, ...summarize(base.curve.filter(({ at }) => Math.floor((at - from) / length) === i)) })),
+  ];
 }

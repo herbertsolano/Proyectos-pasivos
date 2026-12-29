@@ -160,9 +160,11 @@
             </select>
           </label>
           <label>Riesgo por operación (%) <input name="riskPct" type="number" step="0.1" required></label>
-          <label>Pérdida máxima diaria (%) <input name="dailyLossPct" type="number" step="0.5" required></label>
           <label>Posiciones a la vez <input name="maxPositions" type="number" step="1" required></label>
+          <label>Pérdida diaria (%) <input name="dailyLossPct" type="number" step="0.5" required></label>
+          <label>Pérdida semanal (%) <input name="weeklyLossPct" type="number" step="0.5" required></label>
           <label>Operaciones al día <input name="maxTrades" type="number" step="1" required></label>
+          <label>Pérdidas seguidas <input name="maxLosses" type="number" step="1" required></label>
           <label>Abrir desde <input name="openFrom" type="time" required></label>
           <label>Abrir hasta <input name="openTo" type="time" required></label>
           <label>Stop (veces el ATR) <input name="atrMult" type="number" step="0.5" required></label>
@@ -170,6 +172,7 @@
         </fieldset>
       </form>
       <p class="hint locked">Detén el bot para cambiar los ajustes.</p>
+      <p id="brake" class="down"></p>
       <p id="risk"></p>
       <p id="schedule"></p>
       <p id="mode-hint" class="hint"></p>
@@ -178,11 +181,15 @@
       <div class="line">
         <h2>Prueba con histórico</h2>
         <button id="backtest">Probar con histórico</button>
+        <div id="bt-view" class="seg" role="radiogroup" aria-label="Ver resultados por">
+          <label><input type="radio" name="bt-view" value="epics" checked>Instrumentos</label>
+          <label><input type="radio" name="bt-view" value="stress">Resistencia</label>
+        </div>
         <span id="bt-status" class="muted" role="status"></span>
       </div>
       <div class="scroll"><table id="bt-rows"></table></div>
-      <p class="hint">1 R es lo arriesgado en una operación. El veredicto pide al menos 30 operaciones (30 días en «Todos») y una diferencia clara; si no, puede ser azar.</p>
-      <p class="hint">Prueba cada instrumento por separado, dentro de tu horario y con el spread. No cuenta los límites de operaciones, las tasas nocturnas ni el deslizamiento. No predice resultados futuros.</p>
+      <p class="hint">1 R es lo arriesgado en una operación. El veredicto pide al menos 30 operaciones (30 días en «Todos») y una diferencia clara; si no, puede ser azar. «Frágil»: gana, pero no en los 8 casos de «Resistencia».</p>
+      <p class="hint">Cuenta tu horario, el spread y la tasa nocturna de hoy, que antes pudo ser otra. No cuenta los límites y pausas del bot ni el deslizamiento. No predice resultados futuros.</p>
     </section>
   </main>
 </div>

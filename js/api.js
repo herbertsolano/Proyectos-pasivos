@@ -103,11 +103,12 @@ export class CapitalApi {
   // Cualquier otro fallo NO se reintenta, para no duplicar órdenes.
   async requestText(method, path, body) {
     if (!this.#tokens) await this.login();
+    const used = this.#tokens;
     try {
-      return (await this.#fetch(method, path, { headers: this.#tokens, body })).text;
+      return (await this.#fetch(method, path, { headers: used, body })).text;
     } catch (e) {
       if (e.status !== 401) throw e;
-      await this.login();
+      if (used === this.#tokens) await this.login(); // si no, otra petición ya renovó la sesión
       return (await this.#fetch(method, path, { headers: this.#tokens, body })).text;
     }
   }

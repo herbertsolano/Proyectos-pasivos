@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atr, backtest, closedCandles, ema, inSchedule, planOrder, rsi, signals } from '../js/strategy.js';
+import { atr, backtest, closedCandles, ema, inSchedule, nightCost, planOrder, rsi, signals, stressTest } from '../js/strategy.js';
 
 const H = 3600e3;
 const candle = (t, o, h, l, c, spread = 0.1) => {
@@ -123,4 +123,52 @@ test('prueba histórica: coincide con un cálculo independiente', () => {
   assert.equal(result.trades, expected.length);
   assert.ok(Math.abs(result.net - expected.reduce((a, b) => a + b, 0)) < 0.2);
   assert.equal(backtest([], params).trades, 0);
+});
+
+test('prueba histórica: cobra cada noche en contra, no suma las que serían a favor', () => {
+  const c = series(3000, 7);
+  const params = { strategy: 'ema', atrMult: 2, rr: 2 };
+  const fee = { longRate: -0.02, shortRate: 0.01, swapChargeTimestamp: Date.parse('2024-02-15T21:00Z'), swapChargeInterval: 1440 };
+  const free = backtest(c, params).curve;
+  const paid = backtest(c, { ...params, overnight: fee }).curve;
+  assert.deepEqual(paid.map((p) => p.at), free.map((p) => p.at));
+  const costs = paid.map((p, i) => free[i].amount - p.amount);
+  assert.ok(costs.every((x) => x >= -1e-12) && costs.some((x) => x > 0) && costs.some((x) => x === 0));
+  const twice = backtest(c, { ...params, overnight: { ...fee, longRate: -0.04 } }).curve;
+  twice.forEach((p, i) => assert.ok(Math.abs(free[i].amount - p.amount - 2 * costs[i]) < 1e-9));
+  assert.deepEqual(backtest(c, { ...params, overnight: {} }).curve, free);
+
+  // Una compra a 100 con stop a 1 que pasa dos veces por las 21:00 paga 2 × 0,02 % de 100 = 0,04 R.
+  const flat = nightCost(fee, 1, Date.parse('2026-01-05T21:00Z'), Date.parse('2026-01-07T21:00Z'));
+  assert.ok(Math.abs(flat * 100 - 0.04) < 1e-12); // la noche en que se abre a esa misma hora no cuenta
+  assert.equal(nightCost(fee, 1, Date.parse('2026-01-05T21:00Z'), Date.parse('2026-01-06T20:00Z')), 0);
+  assert.equal(nightCost(fee, -1, 0, 100 * 86400e3), 0);
+});
+
+test('prueba de resistencia: los tercios suman el total y el doble de spread empeora de media', () => {
+  const c = series(3000, 7);
+  const cases = stressTest(c, { strategy: 'ema', atrMult: 2, rr: 2 });
+  const [base, , ...rest] = cases;
+  assert.equal(cases.length, 9);
+  assert.deepEqual(base.curve, backtest(c, { strategy: 'ema', atrMult: 2, rr: 2 }).curve);
+  const thirds = rest.slice(-3);
+  assert.ok(thirds.every((t) => t.trades > 0));
+  assert.equal(thirds.reduce((sum, t) => sum + t.trades, 0), base.trades);
+  assert.ok(Math.abs(thirds.reduce((sum, t) => sum + t.net, 0) - base.net) < 1e-9);
+  assert.deepEqual(rest[2].curve, backtest(c, { strategy: 'ema', atrMult: 2, rr: 1.5 }).curve);
+  // En una serie suelta puede salir mejor por casualidad: se compara la media de muchas.
+  const mean = (spread) => {
+    let [net, trades] = [0, 0];
+    for (let seed = 1; seed <= 30; seed++) {
+      const wide = series(1500, seed * 7919).map((x) => ({
+        ...x, ...Object.fromEntries(['open', 'high', 'low', 'close'].map((k) => [k, { bid: x[k].bid, ask: x[k].bid + 0.5 }])),
+      }));
+      const r = backtest(wide, { strategy: 'ema', atrMult: 2, rr: 2, spread });
+      net += r.net;
+      trades += r.trades;
+    }
+    return net / trades;
+  };
+  assert.ok(mean(2) < mean(1) - 0.05);
+  assert.equal(stressTest(c.slice(0, 50), { strategy: 'ema', atrMult: 2, rr: 2 })[0].trades, 0);
 });

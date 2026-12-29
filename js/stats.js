@@ -85,13 +85,15 @@ export function summarize(items) {
 
 // ¿Los resultados se distinguen del azar? Exige 3 errores estándar: con menos, al probar
 // 20 instrumentos a la vez alguno parecería bueno por casualidad.
+// Si gana, además tiene que ganar en todos los `cases` de la prueba de resistencia.
 const MIN_TRADES = 30;
-export function verdict(amounts) {
+export function verdict(amounts, cases = []) {
   const n = amounts.length;
   if (n < MIN_TRADES) return 'few';
   const mean = amounts.reduce((a, b) => a + b, 0) / n;
   const margin = 3 * Math.sqrt(amounts.reduce((sum, x) => sum + (x - mean) ** 2, 0) / (n - 1) / n);
-  return mean > margin ? 'good' : mean < -margin ? 'bad' : 'luck';
+  if (mean > margin) return cases.every(({ net }) => net > 0) ? 'good' : 'fragile';
+  return mean < -margin ? 'bad' : 'luck';
 }
 
 // Resultado de cada día UTC. Varios instrumentos suelen moverse a la vez: sus operaciones

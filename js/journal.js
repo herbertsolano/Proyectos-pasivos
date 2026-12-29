@@ -24,6 +24,19 @@ export class Journal {
     return this.#unresolved().length > 0;
   }
 
+  // Fin del descanso de 24 h tras `max` pérdidas seguidas, o 0. Lo que se cierra durante el descanso no cuenta.
+  pausedUntil(max) {
+    let streak = 0;
+    let until = 0;
+    const closed = this.all().filter((j) => j.closedAt).sort((a, b) => a.closedAt - b.closedAt);
+    for (const { closedAt, side, entry, exit } of closed) {
+      if (closedAt < until) continue;
+      streak = (exit - entry) * (side === 'BUY' ? 1 : -1) < 0 ? streak + 1 : 0;
+      if (streak === max) [streak, until] = [0, closedAt + DAY];
+    }
+    return until;
+  }
+
   // La API solo admite rangos de un día: se busca hacia atrás desde que falta la posición.
   // `budget` limita las peticiones por llamada; lo pendiente continúa en la siguiente.
   async resolve(positions, budget = 10) {

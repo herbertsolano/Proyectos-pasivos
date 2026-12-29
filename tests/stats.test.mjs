@@ -79,6 +79,13 @@ test('veredicto: no llama ganadora a una serie corta ni a una dudosa', () => {
   assert.deepEqual([run(0, 30), run(30, 0)], ['bad', 'good']);
 });
 
+test('veredicto: si falla algún caso de resistencia deja de ser ganadora, y nunca lo es por ellos', () => {
+  const good = [...Array(150).fill(2), ...Array(150).fill(-1)];
+  assert.equal(verdict(good, [{ net: 5 }, { net: 1 }]), 'good');
+  assert.equal(verdict(good, [{ net: 5 }, { net: 0 }]), 'fragile');
+  assert.equal(verdict([...Array(20).fill(2), ...Array(25).fill(-1)], [{ net: 5 }]), 'luck');
+});
+
 test('veredicto conjunto: 20 instrumentos iguales no valen por 20 pruebas', () => {
   const one = Array.from({ length: 15 }, (_, i) => ({ at: i * 86400e3 + 5, amount: i % 5 ? 2 : -1 }));
   const all = Array.from({ length: 20 }, () => one).flat();

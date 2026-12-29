@@ -12,16 +12,19 @@ export const DEFAULTS = {
     'BTCUSD', 'ETHUSD', 'XRPUSD', // criptomonedas
   ],
   strategy: 'ema', resolution: 'HOUR',
-  riskPct: 1, dailyLossPct: 3, maxPositions: 2, maxTrades: 5, atrMult: 2, rr: 2,
+  riskPct: 1, maxPositions: 2, dailyLossPct: 3, weeklyLossPct: 6, maxTrades: 5,
+  maxLosses: 5, // con objetivo 2 y un 35 % de aciertos, una racha así llega cada unas 22 operaciones
+  atrMult: 2, rr: 2,
   openFrom: '00:00', openTo: '00:00', timeZone: 'UTC', // horas iguales: todo el día
 };
 export const LIMITS = {
-  riskPct: [0.1, 5], dailyLossPct: [0.5, 20], maxPositions: [1, 10], maxTrades: [1, 50],
-  atrMult: [1, 5], rr: [0.5, 5],
+  riskPct: [0.1, 5], maxPositions: [1, 10], dailyLossPct: [0.5, 20], weeklyLossPct: [1, 40],
+  maxTrades: [1, 50], maxLosses: [2, 20], atrMult: [1, 5], rr: [0.5, 5],
 };
 const MAX_LOG = 300;
 const MAX_LOGIN_FAILURES = 12;
 const RETRY_MS = 30e3;
+const DAY = 86400e3;
 const amount = (n) => n.toFixed(2);
 
 // Devuelve solo los campos conocidos y dentro de sus límites, o lanza un error.
@@ -86,7 +89,7 @@ export class Engine {
     const valid = validateConfig(config);
     this.store.set('config', valid);
     this.store.set('progress', {});
-    this.store.set('dayBlocked', false);
+    this.store.set('brake', null);
     this.store.set('login', null);
     this.store.set('running', true);
     this.log(`Bot iniciado: ${valid.epics.join(', ')}. Espera al cierre de la próxima vela.`);
@@ -104,12 +107,16 @@ export class Engine {
     this.dayChange(); // fija el saldo de partida del día
   }
 
-  // Día UTC en curso: saldo de la primera lectura y operaciones abiertas por el bot.
+  // Día y semana UTC en curso: saldo de su primera lectura y operaciones abiertas hoy por el bot.
   #today() {
-    const date = new Date(this.api.now()).toISOString().slice(0, 10);
+    const now = this.api.now();
+    const iso = (t) => new Date(t).toISOString().slice(0, 10);
+    const date = iso(now);
+    const week = iso(now - ((new Date(now).getUTCDay() + 6) % 7) * DAY); // su lunes
     let day = this.store.get('day', null);
-    if (day?.date !== date || !(day.equity > 0)) {
-      day = { date, equity: this.account.balance.balance, trades: 0 };
+    if (day?.date !== date || day.week !== week || !(day.equity > 0)) {
+      const today = day?.date === date && day.equity > 0 ? day : { date, equity: this.account.balance.balance, trades: 0 };
+      day = { ...today, week, weekEquity: day?.week === week && day.weekEquity > 0 ? day.weekEquity : today.equity };
       this.store.set('day', day);
     }
     return { trades: 0, ...day };
@@ -120,10 +127,22 @@ export class Engine {
     this.store.set('day', { ...day, trades: Math.max(0, day.trades + n) });
   }
 
-  // Cambio del saldo (incluido el P/L abierto) desde la primera lectura del día.
-  dayChange() {
-    const { equity } = this.#today();
-    return equity > 0 ? (this.account.balance.balance / equity - 1) * 100 : 0;
+  // Cambio del saldo, incluido el P/L abierto.
+  #changeSince(equity) { return equity > 0 ? (this.account.balance.balance / equity - 1) * 100 : 0; }
+
+  dayChange() { return this.#changeSince(this.#today().equity); }
+
+  // Por qué el bot no puede abrir ahora y hasta cuándo, o null.
+  #brake() {
+    if (!this.config) return null;
+    const { dailyLossPct, weeklyLossPct, maxLosses, timeZone } = this.config;
+    if (this.#changeSince(this.#today().weekEquity) <= -weeklyLossPct) return `pérdida semanal del ${weeklyLossPct} %, hasta el lunes (UTC)`;
+    if (this.dayChange() <= -dailyLossPct) return `pérdida diaria del ${dailyLossPct} %, hasta mañana (UTC)`;
+    const until = this.journal.pausedUntil(maxLosses);
+    if (this.api.now() >= until) return null;
+    return `${maxLosses} pérdidas seguidas, hasta el ${new Date(until).toLocaleString('es', {
+      timeZone, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit',
+    })}`;
   }
 
   // Devuelve true si quedan instrumentos por revisar.
@@ -133,8 +152,13 @@ export class Engine {
     try {
       await this.refresh();
       if (login) this.store.set('login', null);
+      // Antes de operar se anotan los cierres: el freno por racha los necesita. Si falla, se sigue y se avisa.
+      const failed = await this.journal.resolve(this.positions).catch((e) => {
+        if (e.status === 401) throw e;
+        return e;
+      });
       const pending = this.running && await this.#trade();
-      await this.journal.resolve(this.positions);
+      if (failed) throw failed;
       this.store.set('lastTick', this.api.now());
       return pending;
     } catch (e) {
@@ -149,12 +173,12 @@ export class Engine {
   }
 
   async #trade() {
-    const { epics, dailyLossPct } = this.config;
-    const blocked = this.dayChange() <= -dailyLossPct;
-    if (blocked && !this.store.get('dayBlocked', false)) {
-      this.log(`Pérdida diaria del ${dailyLossPct} % alcanzada: no se abren más operaciones hoy (UTC).`, 'down');
+    const { epics } = this.config;
+    const brake = this.#brake();
+    if (brake !== this.store.get('brake', null)) {
+      if (brake) this.log(`En pausa por ${brake}. Lo ya abierto sigue con su stop y su objetivo.`, 'down');
+      this.store.set('brake', brake);
     }
-    if (blocked !== this.store.get('dayBlocked', false)) this.store.set('dayBlocked', blocked);
 
     // Con pocas revisiones por ciclo se rota el orden, para que ningún instrumento espere siempre.
     const first = this.checksPerTick < epics.length ? this.store.get('next', 0) % epics.length : 0;
@@ -213,7 +237,8 @@ export class Engine {
 
     if (!inSchedule(config, this.api.now())) return skip('fuera del horario elegido');
     await this.refresh();
-    if (this.dayChange() <= -config.dailyLossPct) return skip('límite de pérdida diaria alcanzado');
+    const brake = this.#brake();
+    if (brake) return skip(`en pausa por ${brake}`);
     if (this.#today().trades >= config.maxTrades) return skip('máximo de operaciones del día alcanzado');
     if (this.positions.some((x) => x.market.epic === epic)) return skip('ya hay una posición abierta');
     if (this.positions.length >= config.maxPositions) return skip('máximo de posiciones alcanzado');
@@ -323,7 +348,8 @@ export class Engine {
   snapshot() {
     return {
       running: this.running, config: this.config, account: this.account, positions: this.positions,
-      day: this.dayChange(), trades: this.#today().trades, log: this.store.get('log', []), lastTick: this.store.get('lastTick', null),
+      day: this.dayChange(), trades: this.#today().trades, brake: this.#brake(),
+      log: this.store.get('log', []), lastTick: this.store.get('lastTick', null),
     };
   }
 }
