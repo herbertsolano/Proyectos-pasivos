@@ -32,9 +32,10 @@ export function normalize(raw, currency) {
   return { items: items.sort((a, b) => a.at - b.at), skipped };
 }
 
+export const plain = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
 // La API no enlaza movimiento y posición: se emparejan por instrumento y hora de cierre.
 export function matchJournal(items, journal) {
-  const plain = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const pairs = [];
   for (const item of items) {
     if (item.kind !== 'trade') continue;
@@ -60,7 +61,7 @@ export function summarize(items) {
     best: null, worst: null, drawdown: 0, curve: [],
   };
   let peak = 0;
-  for (const { kind, amount, at } of items) {
+  for (const { kind, amount, at, name } of items) {
     if (kind === 'cash') continue;
     if (kind === 'cost') s.costs += amount;
     else {
@@ -73,7 +74,7 @@ export function summarize(items) {
     s.net += amount;
     peak = Math.max(peak, s.net);
     s.drawdown = Math.max(s.drawdown, peak - s.net);
-    s.curve.push({ at, value: s.net, amount });
+    s.curve.push({ at, value: s.net, amount, name });
   }
   s.winRate = s.trades ? (s.wins / s.trades) * 100 : null;
   s.avgWin = s.wins ? s.won / s.wins : null;

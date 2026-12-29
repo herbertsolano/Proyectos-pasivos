@@ -1,4 +1,6 @@
 // Lógica pura (sin red ni DOM): indicadores, señales, tamaño de posición y prueba histórica.
+import { summarize } from './stats.js';
+
 export const RESOLUTIONS = {
   MINUTE_15: 15 * 60e3,
   MINUTE_30: 30 * 60e3,
@@ -6,8 +8,8 @@ export const RESOLUTIONS = {
   HOUR_4: 4 * 60 * 60e3,
 };
 
-export const TREND_PERIOD = 200;
-export const MAX_SPREAD_RATIO = 0.2; // el spread no puede superar el 20 % del stop
+const TREND_PERIOD = 200;
+const MAX_SPREAD_RATIO = 0.2; // el spread no puede superar el 20 % del stop
 const MARGIN_USE = 0.5; // una operación usa como mucho el 50 % del margen disponible
 
 export function ema(values, period) {
@@ -61,14 +63,18 @@ export function closedCandles(candles, resolution, now) {
   return candles.filter((c) => c.t + ms <= now);
 }
 
+// Lo que mira cada estrategia: RSI 14, o medias de 9 y 21. La EMA 200 marca la tendencia en ambas.
+export function indicators(candles, strategy) {
+  const close = candles.map((c) => c.close.bid);
+  const lines = strategy === 'rsi' ? { fast: rsi(close), slow: null } : { fast: ema(close, 9), slow: ema(close, 21) };
+  return { close, trend: ema(close, TREND_PERIOD), ...lines };
+}
+
 // Para cada vela cerrada: { side: 'BUY' | 'SELL' | null, stopDist }.
 // Solo compra por encima de la EMA 200 y solo vende por debajo.
 export function signals(candles, { strategy, atrMult }) {
-  const close = candles.map((c) => c.close.bid);
-  const trend = ema(close, TREND_PERIOD);
+  const { close, trend, fast, slow } = indicators(candles, strategy);
   const volatility = atr(candles);
-  const fast = strategy === 'rsi' ? rsi(close) : ema(close, 9);
-  const slow = strategy === 'rsi' ? null : ema(close, 21);
   return candles.map((_, i) => {
     if (!i || trend[i] === null || !volatility[i]) return { side: null, stopDist: 0 };
     const crossed = (level, prevLevel) => {
@@ -160,17 +166,5 @@ export function backtest(candles, params) {
       pos = null;
     }
   }
-  let total = 0, peak = 0, drawdown = 0, won = 0, lost = 0, wins = 0;
-  for (const r of trades) {
-    total += r;
-    peak = Math.max(peak, total);
-    drawdown = Math.max(drawdown, peak - total);
-    if (r > 0) { won += r; wins++; } else lost -= r;
-  }
-  return {
-    trades: trades.length,
-    winRate: trades.length ? (wins / trades.length) * 100 : 0,
-    total, drawdown,
-    profitFactor: lost ? won / lost : null,
-  };
+  return summarize(trades.map((amount, at) => ({ kind: 'trade', amount, at })));
 }

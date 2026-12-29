@@ -10,7 +10,17 @@ GitHub → **Settings → Pages → Deploy from a branch** → elige la rama y `
 
 1. En Capital.com activa 2FA y crea la clave en **Settings → API integrations**.
 2. Abre la web, elige **Demo** y conéctate con tu correo, la API key y la contraseña de esa key.
-3. Elige instrumentos, pulsa **Probar con histórico** y después **Iniciar bot**.
+3. En **Mercado** elige instrumentos, en **Estrategia** ajusta y pulsa **Probar con histórico**, y después **Iniciar bot**.
+
+La barra superior es azul petróleo en demo y granate con dinero real.
+
+| Vista | Qué muestra |
+|---|---|
+| Mercado | Precios, velas con las medias y señales de la estrategia, posiciones con su stop y objetivo, y registro del bot |
+| Rendimiento | Resultado, desglose por instrumento, día o mes, y operaciones cerradas |
+| Estrategia | Ajustes del bot y prueba con histórico |
+
+En el gráfico: rueda o pellizco para ampliar, arrastrar para moverse, y flechas, `+` y `−` con el teclado. Los precios se actualizan cada 5 s en modo pestaña y cada 10 s en 24/7, solo con la vista abierta.
 
 No subas nunca las claves al repositorio. En la pestaña solo están en memoria; en 24/7, en los secretos de Cloudflare.
 
@@ -26,7 +36,7 @@ El Worker `capital-bot` (carpeta `worker/`) se ejecuta cada minuto con la web ce
 
 La web no puede enviar órdenes libres al Worker: solo leer, iniciar, detener y cerrar una posición. Demo y Real tienen configuración y diario separados.
 
-Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. El origen permitido está en `worker/wrangler.jsonc`.
+Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. Conserva las variables puestas en Cloudflare. El origen permitido está en `worker/wrangler.jsonc`.
 
 ## Cómo opera
 

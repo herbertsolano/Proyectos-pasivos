@@ -100,6 +100,6 @@ test('prueba histórica: coincide con un cálculo independiente', () => {
   const result = backtest(c, params);
   assert.ok(expected.length > 5 && expected.includes(2) && expected.includes(-1));
   assert.equal(result.trades, expected.length);
-  assert.ok(Math.abs(result.total - expected.reduce((a, b) => a + b, 0)) < 0.2);
+  assert.ok(Math.abs(result.net - expected.reduce((a, b) => a + b, 0)) < 0.2);
   assert.equal(backtest([], params).trades, 0);
 });

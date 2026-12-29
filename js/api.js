@@ -1,5 +1,5 @@
 // Cliente de la API REST de Capital.com para navegador y para el Worker.
-export const HOSTS = {
+const HOSTS = {
   demo: 'https://demo-api-capital.backend-capital.com',
   live: 'https://api-capital.backend-capital.com',
 };
@@ -142,10 +142,9 @@ export class CapitalApi {
     return this.request('GET', `/markets/${encodeURIComponent(epic)}`);
   }
 
-  // De una lista (máximo 50), los instrumentos que existen en esta cuenta.
-  async existing(epics) {
-    const { marketDetails } = await this.request('GET', `/markets?epics=${epics.map(encodeURIComponent).join(',')}`);
-    return (marketDetails ?? []).map((m) => m.instrument.epic);
+  // Ficha y precio de una lista (máximo 50). Omite los que no existen en esta cuenta.
+  async markets(epics) {
+    return (await this.request('GET', `/markets?epics=${epics.map(encodeURIComponent).join(',')}`)).marketDetails ?? [];
   }
 
   async search(term) {

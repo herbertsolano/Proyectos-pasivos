@@ -3,81 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src https://demo-api-capital.backend-capital.com https://api-capital.backend-capital.com https://*.workers.dev; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src https://demo-api-capital.backend-capital.com https://api-capital.backend-capital.com https://*.workers.dev; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>Bot de trading · Capital.com</title>
+<title>Bot de trading para Capital.com</title>
 <link rel="icon" href="data:,">
+<link rel="preload" href="fonts/sofia-sans-semi-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/style.css">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
-<header>
+<main id="login">
   <h1>Bot de trading</h1>
-  <span id="env-badge" class="badge" hidden></span>
-  <span id="bot-badge" class="badge" hidden>Detenido</span>
-</header>
-
-<main>
-  <section id="login">
-    <h2>Conectar con Capital.com</h2>
-    <form id="login-form">
-      <label>Dónde funciona el bot
-        <select name="mode">
-          <option value="local">En esta pestaña</option>
-          <option value="remote">24/7 en Cloudflare</option>
-        </select>
-      </label>
-      <label>Cuenta
-        <select name="env">
-          <option value="demo">Demo</option>
-          <option value="live">Real</option>
-        </select>
-      </label>
-      <fieldset id="capital-fields" class="wide">
-        <label>Correo de Capital.com <input name="identifier" type="email" autocomplete="username" required></label>
-        <label>API key <input name="apiKey" type="password" autocomplete="off" required></label>
-        <label>Contraseña de la API key <input name="password" type="password" autocomplete="current-password" required></label>
-      </fieldset>
-      <fieldset id="remote-fields" class="wide" hidden disabled>
-        <label>Dirección del bot <input name="botUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="capital-bot.….workers.dev" required></label>
-        <label>Contraseña del bot <input name="botPassword" type="password" autocomplete="current-password" required></label>
-      </fieldset>
-      <button class="primary">Conectar</button>
-    </form>
-    <p id="login-hint" class="hint"></p>
+  <form id="login-form">
+    <div class="seg" role="radiogroup" aria-label="Dónde funciona el bot">
+      <label><input type="radio" name="mode" value="remote">24/7 en Cloudflare</label>
+      <label><input type="radio" name="mode" value="local" checked>En esta pestaña</label>
+    </div>
+    <div class="seg" role="radiogroup" aria-label="Cuenta">
+      <label><input type="radio" name="env" value="demo" checked>Demo</label>
+      <label><input type="radio" name="env" value="live">Dinero real</label>
+    </div>
+    <fieldset id="capital-fields">
+      <label>Correo de Capital.com <input name="identifier" type="email" autocomplete="username" required></label>
+      <label>API key <input name="apiKey" type="password" autocomplete="off" required></label>
+      <label>Contraseña de la API key <input name="password" type="password" autocomplete="current-password" required></label>
+    </fieldset>
+    <fieldset id="remote-fields" hidden disabled>
+      <label>Dirección del bot <input name="botUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="capital-bot.….workers.dev" required></label>
+      <label>Contraseña del bot <input name="botPassword" type="password" autocomplete="current-password" required></label>
+    </fieldset>
     <p id="login-error" class="error" role="alert"></p>
-  </section>
+    <button id="connect" class="primary">Conectar</button>
+  </form>
+  <p id="login-hint" class="hint"></p>
+</main>
 
-  <div id="panel" hidden>
-    <dl class="stats">
-      <div><dt>Saldo</dt><dd id="s-equity">–</dd></div>
-      <div><dt>Disponible</dt><dd id="s-available">–</dd></div>
-      <div><dt>P/L abierto</dt><dd id="s-pl">–</dd></div>
-      <div><dt>Hoy</dt><dd id="s-day">–</dd></div>
-    </dl>
+<div id="app" hidden>
+  <header>
+    <nav aria-label="Vistas">
+      <a href="#mercado">Mercado</a>
+      <a href="#rendimiento">Rendimiento</a>
+      <a href="#estrategia">Estrategia</a>
+    </nav>
+    <dl id="metrics"></dl>
+    <div id="status">
+      <strong id="env-badge"></strong>
+      <span id="bot-badge"></span>
+      <button id="toggle" class="primary">Iniciar bot</button>
+      <button id="leave">Salir</button>
+    </div>
+  </header>
+  <p id="notice" class="error" role="alert"></p>
 
+  <main id="market" data-view="mercado">
+    <aside aria-label="Instrumentos">
+      <form id="search-form">
+        <fieldset id="list-edit">
+          <input id="search" type="search" placeholder="Oro, EURUSD…" aria-label="Buscar instrumento">
+          <button>Buscar</button>
+        </fieldset>
+        <ul id="results"></ul>
+        <p class="hint locked">Detén el bot para cambiar la lista.</p>
+      </form>
+      <ul id="watch"></ul>
+      <button id="defaults" type="button">Poner los 20 por defecto</button>
+    </aside>
+    <section id="instrument" aria-label="Gráfico">
+      <div id="quote" class="line"></div>
+      <div class="line">
+        <div id="timeframe" class="seg" role="radiogroup" aria-label="Duración de vela">
+          <label><input type="radio" name="timeframe" value="MINUTE_15">15 min</label>
+          <label><input type="radio" name="timeframe" value="MINUTE_30">30 min</label>
+          <label><input type="radio" name="timeframe" value="HOUR">1 h</label>
+          <label><input type="radio" name="timeframe" value="HOUR_4">4 h</label>
+        </div>
+        <button id="zoom-out" type="button" aria-label="Ver más velas">−</button>
+        <button id="zoom-in" type="button" aria-label="Ampliar">+</button>
+        <button id="list-toggle" type="button">Quitar de la lista</button>
+        <span id="countdown" class="muted"></span>
+      </div>
+      <div id="candle"></div>
+      <div id="price-chart" class="chart"></div>
+      <p id="chart-error" class="error" role="alert"></p>
+    </section>
+    <section id="open">
+      <h2>Posiciones abiertas</h2>
+      <div class="scroll"><table id="positions"></table></div>
+    </section>
     <section>
-      <h2>Configuración</h2>
+      <h2>Registro del bot</h2>
+      <ol id="log" class="scroll"></ol>
+    </section>
+  </main>
+
+  <main id="perf" data-view="rendimiento">
+    <section id="summary">
+      <div class="line">
+        <div id="period" class="seg" role="radiogroup" aria-label="Periodo">
+          <label><input type="radio" name="period" value="7">7 días</label>
+          <label><input type="radio" name="period" value="30" checked>30 días</label>
+          <label><input type="radio" name="period" value="90">90 días</label>
+          <label><input type="radio" name="period" value="365">1 año</label>
+        </div>
+        <div id="origin" class="seg" role="radiogroup" aria-label="Operaciones incluidas">
+          <label><input type="radio" name="origin" value="all" checked>Toda la cuenta</label>
+          <label><input type="radio" name="origin" value="bot">Solo el bot</label>
+        </div>
+        <button id="perf-refresh">Actualizar</button>
+        <button id="perf-export">Exportar CSV</button>
+      </div>
+      <p id="perf-error" class="error" role="alert"></p>
+      <h2>Resultado neto</h2>
+      <div id="perf-net" class="line"></div>
+      <div id="perf-chart" class="chart"></div>
+      <p id="perf-check" class="hint"></p>
+    </section>
+    <section id="figures">
+      <h2>Resumen</h2>
+      <dl id="perf-stats"></dl>
+    </section>
+    <section>
+      <div class="line">
+        <h2>Desglose</h2>
+        <div id="group" class="seg" role="radiogroup" aria-label="Agrupar por">
+          <label><input type="radio" name="group" value="instrument" checked>Instrumento</label>
+          <label><input type="radio" name="group" value="day">Día</label>
+          <label><input type="radio" name="group" value="month">Mes</label>
+        </div>
+      </div>
+      <div class="scroll"><table id="perf-groups"></table></div>
+    </section>
+    <section id="closed">
+      <h2>Operaciones cerradas</h2>
+      <div class="scroll"><table id="perf-trades"></table></div>
+    </section>
+  </main>
+
+  <main id="setup" data-view="estrategia">
+    <section>
+      <h2>Ajustes del bot</h2>
       <form id="config">
         <fieldset id="config-fields">
-          <div class="wide">
-            <span class="label">Instrumentos</span>
-            <ul id="epics" class="chips"></ul>
-            <div class="row">
-              <input id="search" type="search" placeholder="Buscar: oro, EURUSD, bitcoin…" aria-label="Buscar instrumento">
-              <button type="button" id="search-btn">Buscar</button>
-              <button type="button" id="defaults">Poner los 20 por defecto</button>
-            </div>
-            <ul id="results" class="chips"></ul>
-          </div>
           <label>Estrategia
             <select name="strategy">
-              <option value="ema">Cruce de medias (EMA 9/21)</option>
-              <option value="rsi">Rebote de RSI (30/70)</option>
+              <option value="ema">Cruce de medias (EMA 9 y 21)</option>
+              <option value="rsi">Rebote de RSI (30 y 70)</option>
             </select>
           </label>
-          <label>Velas
+          <label>Duración de vela
             <select name="resolution">
               <option value="MINUTE_15">15 minutos</option>
               <option value="MINUTE_30">30 minutos</option>
@@ -85,88 +159,27 @@
               <option value="HOUR_4">4 horas</option>
             </select>
           </label>
-          <label>Riesgo por operación (%) <input name="riskPct" type="number" min="0.1" max="5" step="0.1" required></label>
-          <label>Pérdida máxima diaria (%) <input name="dailyLossPct" type="number" min="0.5" max="20" step="0.5" required></label>
-          <label>Posiciones a la vez <input name="maxPositions" type="number" min="1" max="10" step="1" required></label>
-          <label>Stop loss (× ATR) <input name="atrMult" type="number" min="1" max="5" step="0.5" required></label>
-          <label>Objetivo (× stop) <input name="rr" type="number" min="0.5" max="5" step="0.5" required></label>
+          <label>Riesgo por operación (%) <input name="riskPct" type="number" step="0.1" required></label>
+          <label>Pérdida máxima diaria (%) <input name="dailyLossPct" type="number" step="0.5" required></label>
+          <label>Posiciones a la vez <input name="maxPositions" type="number" step="1" required></label>
+          <label>Stop (veces el ATR) <input name="atrMult" type="number" step="0.5" required></label>
+          <label>Objetivo (veces el stop) <input name="rr" type="number" step="0.5" required></label>
         </fieldset>
       </form>
-      <div class="row">
-        <button id="toggle" class="primary">Iniciar bot</button>
-        <button id="backtest">Probar con histórico</button>
-      </div>
-      <p id="notice" class="error" role="alert"></p>
+      <p class="hint locked">Detén el bot para cambiar los ajustes.</p>
+      <p id="risk"></p>
       <p id="mode-hint" class="hint"></p>
     </section>
-
-    <section id="bt" hidden>
-      <h2>Prueba con histórico</h2>
-      <div class="scroll"><table>
-        <thead><tr><th>Instrumento</th><th>Operaciones</th><th>Aciertos</th><th>Resultado</th><th>Peor caída</th><th>Factor de beneficio</th><th>Desde</th></tr></thead>
-        <tbody id="bt-rows"></tbody>
-      </table></div>
-      <p class="hint">1 R = lo arriesgado en una operación. Incluye el spread; no incluye tasas nocturnas ni deslizamiento. No predice resultados futuros.</p>
-    </section>
-
     <section>
-      <h2>Posiciones abiertas</h2>
-      <div class="scroll"><table>
-        <thead><tr><th>Instrumento</th><th>Lado</th><th>Tamaño</th><th>Entrada</th><th>Stop</th><th>Objetivo</th><th>P/L</th><th></th></tr></thead>
-        <tbody id="positions"></tbody>
-      </table></div>
-    </section>
-
-    <section id="perf">
-      <h2>Rendimiento</h2>
-      <div class="row filters">
-        <label>Periodo
-          <select id="perf-period">
-            <option value="7">7 días</option>
-            <option value="30" selected>30 días</option>
-            <option value="90">90 días</option>
-            <option value="365">1 año</option>
-          </select>
-        </label>
-        <label>Operaciones
-          <select id="perf-origin">
-            <option value="all">Toda la cuenta</option>
-            <option value="bot">Solo el bot</option>
-          </select>
-        </label>
-        <button id="perf-refresh">Actualizar</button>
-        <button id="perf-export">Exportar CSV</button>
+      <div class="line">
+        <h2>Prueba con histórico</h2>
+        <button id="backtest">Probar con histórico</button>
+        <span id="bt-status" class="muted" role="status"></span>
       </div>
-      <p id="perf-error" class="error" role="alert"></p>
-      <dl id="perf-stats" class="stats"></dl>
-      <h3>Resultado acumulado</h3>
-      <div id="perf-chart" class="chart"></div>
-      <p id="perf-check" class="hint"></p>
-      <div class="row heading">
-        <h3>Desglose</h3>
-        <select id="perf-group" aria-label="Agrupar por">
-          <option value="instrument">Por instrumento</option>
-          <option value="day">Por día</option>
-          <option value="month">Por mes</option>
-        </select>
-      </div>
-      <div class="scroll tall"><table>
-        <thead><tr><th></th><th>Operaciones</th><th>Aciertos</th><th>Ganado</th><th>Perdido</th><th>Tasas</th><th>Neto</th></tr></thead>
-        <tbody id="perf-groups"></tbody>
-      </table></div>
-      <h3>Operaciones cerradas</h3>
-      <div class="scroll tall"><table>
-        <thead><tr><th>Cierre</th><th>Instrumento</th><th>Resultado</th><th>Origen</th><th>Lado</th><th>Tamaño</th><th>Entrada</th><th>Salida</th><th>Cerrada por</th><th>R</th></tr></thead>
-        <tbody id="perf-trades"></tbody>
-      </table></div>
-      <p id="perf-more" class="hint"></p>
+      <div class="scroll"><table id="bt-rows"></table></div>
+      <p class="hint">1 R es lo arriesgado en una operación. Incluye el spread; no incluye tasas nocturnas ni deslizamiento. No predice resultados futuros.</p>
     </section>
-
-    <section>
-      <h2>Registro</h2>
-      <ol id="log" aria-live="polite"></ol>
-    </section>
-  </div>
-</main>
+  </main>
+</div>
 </body>
 </html>

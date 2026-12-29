@@ -2,7 +2,7 @@
 import { describe } from './api.js';
 import { RESOLUTIONS, closedCandles, planOrder, signals } from './strategy.js';
 
-export const ALLOWED_TYPES = ['CURRENCIES', 'INDICES', 'COMMODITIES', 'CRYPTOCURRENCIES'];
+const ALLOWED_TYPES = ['CURRENCIES', 'INDICES', 'COMMODITIES', 'CRYPTOCURRENCIES'];
 export const MAX_EPICS = 30;
 export const DEFAULTS = {
   epics: [
@@ -14,7 +14,7 @@ export const DEFAULTS = {
   strategy: 'ema', resolution: 'HOUR',
   riskPct: 1, dailyLossPct: 3, maxPositions: 2, atrMult: 2, rr: 2,
 };
-const LIMITS = {
+export const LIMITS = {
   riskPct: [0.1, 5], dailyLossPct: [0.5, 20], maxPositions: [1, 10], atrMult: [1, 5], rr: [0.5, 5],
 };
 const MAX_LOG = 300;
