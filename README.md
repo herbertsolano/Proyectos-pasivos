@@ -41,11 +41,25 @@ Para publicar cambios del Worker: `npx wrangler deploy` dentro de `worker/`. Con
 ## Cómo opera
 
 - Vienen 20 instrumentos por defecto: 8 índices, 4 materias primas, 5 divisas y 3 criptomonedas. Al conectar, la web quita los que tu cuenta no ofrezca.
-- **Posiciones a la vez** limita cuántas puede tener abiertas en total, aunque vigile los 20.
+- **Posiciones a la vez** limita cuántas puede tener abiertas en total, aunque vigile los 20. **Operaciones al día** limita cuántas abre el bot en un día UTC (5 por defecto); las que abras tú no cuentan.
+- **Abrir desde / hasta** es el horario para abrir, en la hora del equipo desde el que lo inicias. Horas iguales: todo el día. Puede cruzar la medianoche. Fuera de él no cierra nada.
 - Revisa cada vela cerrada. Solo compra por encima de la EMA 200 y solo vende por debajo.
 - Entradas: cruce EMA 9/21, o RSI 14 saliendo de 30/70.
 - Toda orden lleva stop (× ATR 14) y objetivo. El tamaño sale del riesgo por operación.
-- No abre si se alcanza la pérdida diaria (día UTC), ya hay posición en ese instrumento o el spread supera el 20 % del stop.
+- No abre si se alcanza la pérdida diaria (día UTC), se llega al máximo de operaciones, es fuera de horario, ya hay posición en ese instrumento o el spread supera el 20 % del stop.
+
+## Prueba con histórico
+
+Usa hasta 3000 velas por instrumento. El veredicto mira si la media por operación se separa de cero más de 3 errores estándar. En la fila «Todos» compara días en lugar de operaciones, porque muchos instrumentos se mueven a la vez.
+
+| Veredicto | Significa |
+|---|---|
+| Supera el equilibrio | Ganó con claridad en ese histórico |
+| Pierde | Perdió con claridad |
+| Puede ser azar | La diferencia no basta para decirlo |
+| Pocos datos | Menos de 30 operaciones |
+
+El mínimo de aciertos para no perder es 1 / (1 + objetivo): con objetivo 2, un 33 %.
 
 ## Rendimiento
 

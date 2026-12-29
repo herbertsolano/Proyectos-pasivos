@@ -151,9 +151,10 @@ export class CapitalApi {
     return (await this.request('GET', `/markets?searchTerm=${encodeURIComponent(term)}`)).markets;
   }
 
-  async prices(epic, resolution, max) {
+  // Las últimas `max` velas (máximo 1000), o las últimas hasta el momento `to`.
+  async prices(epic, resolution, max, to) {
     const { prices } = await this.request(
-      'GET', `/prices/${encodeURIComponent(epic)}?resolution=${resolution}&max=${max}`);
+      'GET', `/prices/${encodeURIComponent(epic)}?resolution=${resolution}&max=${max}${to ? `&to=${utc(to)}` : ''}`);
     return prices
       .map((p) => ({
         t: Date.parse(`${p.snapshotTimeUTC}Z`),

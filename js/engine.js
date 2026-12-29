@@ -1,6 +1,6 @@
 // Motor del bot, sin DOM. Lo usan igual el navegador y el Worker de Cloudflare.
 import { describe } from './api.js';
-import { RESOLUTIONS, closedCandles, planOrder, signals } from './strategy.js';
+import { RESOLUTIONS, closedCandles, inSchedule, planOrder, signals } from './strategy.js';
 
 const ALLOWED_TYPES = ['CURRENCIES', 'INDICES', 'COMMODITIES', 'CRYPTOCURRENCIES'];
 export const MAX_EPICS = 30;
@@ -12,10 +12,12 @@ export const DEFAULTS = {
     'BTCUSD', 'ETHUSD', 'XRPUSD', // criptomonedas
   ],
   strategy: 'ema', resolution: 'HOUR',
-  riskPct: 1, dailyLossPct: 3, maxPositions: 2, atrMult: 2, rr: 2,
+  riskPct: 1, dailyLossPct: 3, maxPositions: 2, maxTrades: 5, atrMult: 2, rr: 2,
+  openFrom: '00:00', openTo: '00:00', timeZone: 'UTC', // horas iguales: todo el día
 };
 export const LIMITS = {
-  riskPct: [0.1, 5], dailyLossPct: [0.5, 20], maxPositions: [1, 10], atrMult: [1, 5], rr: [0.5, 5],
+  riskPct: [0.1, 5], dailyLossPct: [0.5, 20], maxPositions: [1, 10], maxTrades: [1, 50],
+  atrMult: [1, 5], rr: [0.5, 5],
 };
 const MAX_LOG = 300;
 const MAX_LOGIN_FAILURES = 12;
@@ -38,6 +40,15 @@ export function validateConfig(input) {
     if (typeof value !== 'number' || !(value >= min && value <= max)) throw new Error(`Valor fuera de rango: ${key}.`);
     config[key] = value;
   }
+  for (const key of ['openFrom', 'openTo']) {
+    if (typeof input[key] !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input[key])) throw new Error('Horario no válido.');
+    config[key] = input[key];
+  }
+  try {
+    config.timeZone = new Intl.DateTimeFormat('es', { timeZone: String(input.timeZone) }).resolvedOptions().timeZone;
+  } catch {
+    throw new Error('Zona horaria no válida.');
+  }
   return config;
 }
 
@@ -52,7 +63,11 @@ export class Engine {
 
   get running() { return this.store.get('running', false); }
 
-  get config() { return this.store.get('config', null); }
+  // Un bot iniciado antes de existir un ajuste usa su valor por defecto.
+  get config() {
+    const config = this.store.get('config', null);
+    return config && { ...DEFAULTS, ...config };
+  }
 
   // Una sola tarea a la vez: el ciclo y las acciones del usuario nunca se pisan.
   exclusive(fn) {
@@ -89,16 +104,26 @@ export class Engine {
     this.dayChange(); // fija el saldo de partida del día
   }
 
-  // Cambio del saldo (incluido el P/L abierto) desde la primera lectura del día UTC.
-  dayChange() {
+  // Día UTC en curso: saldo de la primera lectura y operaciones abiertas por el bot.
+  #today() {
     const date = new Date(this.api.now()).toISOString().slice(0, 10);
-    const equity = this.account.balance.balance;
     let day = this.store.get('day', null);
     if (day?.date !== date || !(day.equity > 0)) {
-      day = { date, equity };
+      day = { date, equity: this.account.balance.balance, trades: 0 };
       this.store.set('day', day);
     }
-    return day.equity > 0 ? (equity / day.equity - 1) * 100 : 0;
+    return { trades: 0, ...day };
+  }
+
+  #countTrade(n) {
+    const day = this.#today();
+    this.store.set('day', { ...day, trades: Math.max(0, day.trades + n) });
+  }
+
+  // Cambio del saldo (incluido el P/L abierto) desde la primera lectura del día.
+  dayChange() {
+    const { equity } = this.#today();
+    return equity > 0 ? (this.account.balance.balance / equity - 1) * 100 : 0;
   }
 
   // Devuelve true si quedan instrumentos por revisar.
@@ -186,8 +211,10 @@ export class Engine {
     const label = side === 'BUY' ? 'compra' : 'venta';
     const skip = (why) => this.log(`${epic}: señal de ${label} no ejecutada: ${why}.`);
 
+    if (!inSchedule(config, this.api.now())) return skip('fuera del horario elegido');
     await this.refresh();
     if (this.dayChange() <= -config.dailyLossPct) return skip('límite de pérdida diaria alcanzado');
+    if (this.#today().trades >= config.maxTrades) return skip('máximo de operaciones del día alcanzado');
     if (this.positions.some((x) => x.market.epic === epic)) return skip('ya hay una posición abierta');
     if (this.positions.length >= config.maxPositions) return skip('máximo de posiciones alcanzado');
 
@@ -209,14 +236,20 @@ export class Engine {
     if (plan.error) return skip(plan.error);
     if (!this.running) return skip('bot detenido');
 
+    // Se cuenta antes de enviar: si se corta la conexión, la orden puede haber entrado.
+    this.#countTrade(1);
     const result = await this.api.order({
       epic, direction: side, size: plan.size, stopLevel: plan.stopLevel, profitLevel: plan.profitLevel,
+    }).catch((e) => {
+      if (e.status >= 400 && e.status < 500) this.#countTrade(-1); // Capital.com no la aceptó
+      throw e;
     });
     if (result.dealStatus === 'ACCEPTED') {
       this.log(`${epic}: ${label} de ${plan.size} a ${result.level ?? plan.entry}. Stop ${plan.stopLevel}, objetivo ${plan.profitLevel}, riesgo ${amount(plan.risk)} ${currency}.`, 'up');
     } else if (result.dealStatus === 'UNCONFIRMED') {
       this.log(`${epic}: ${label} enviada sin confirmación. Compruébala en Capital.com.`, 'down');
     } else {
+      this.#countTrade(-1);
       this.log(`${epic}: ${label} rechazada (${result.reason ?? result.dealStatus}).`, 'down');
     }
     await this.refresh().catch(() => {}); // la orden ya está enviada: se anota aunque falle la lectura
@@ -290,7 +323,7 @@ export class Engine {
   snapshot() {
     return {
       running: this.running, config: this.config, account: this.account, positions: this.positions,
-      day: this.dayChange(), log: this.store.get('log', []), lastTick: this.store.get('lastTick', null),
+      day: this.dayChange(), trades: this.#today().trades, log: this.store.get('log', []), lastTick: this.store.get('lastTick', null),
     };
   }
 }

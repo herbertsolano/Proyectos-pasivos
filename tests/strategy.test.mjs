@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atr, backtest, closedCandles, ema, planOrder, rsi, signals } from '../js/strategy.js';
+import { atr, backtest, closedCandles, ema, inSchedule, planOrder, rsi, signals } from '../js/strategy.js';
 
 const H = 3600e3;
 const candle = (t, o, h, l, c, spread = 0.1) => {
@@ -73,6 +73,27 @@ test('límites: margen, máximo, mínimo, spread y redondeo hacia abajo', () => 
 test('acepta los nombres antiguos de dealingRules', () => {
   const old = market({ minStopOrProfitDistance: undefined, minNormalStopOrLimitDistance: { unit: 'PERCENTAGE', value: 5 } });
   assert.equal(planOrder({ ...order, market: old }).stopLevel, 94.5);
+});
+
+test('horario: tramo normal, cruzando medianoche, todo el día y cambio de hora', () => {
+  const open = (openFrom, openTo, iso, timeZone = 'UTC') => inSchedule({ openFrom, openTo, timeZone }, Date.parse(iso));
+  assert.deepEqual(['07:59', '08:00', '19:59', '20:00'].map((h) => open('08:00', '20:00', `2026-01-05T${h}Z`)), [false, true, true, false]);
+  assert.deepEqual(['21:59', '22:00', '00:00', '05:59', '06:00'].map((h) => open('22:00', '06:00', `2026-01-05T${h}Z`)), [false, true, true, true, false]);
+  assert.equal(open('09:00', '00:00', '2026-01-05T23:59Z'), true);
+  assert.equal(open('00:00', '00:00', '2026-01-05T03:00Z'), true);
+  assert.equal(open('08:00', '09:00', '2026-01-05T07:30Z', 'Europe/Madrid'), true); // invierno, UTC+1
+  assert.equal(open('08:00', '09:00', '2026-07-06T07:30Z', 'Europe/Madrid'), false); // verano, UTC+2
+});
+
+test('la prueba histórica solo entra dentro del horario', () => {
+  const c = series(3000, 7);
+  const params = { strategy: 'ema', atrMult: 2, rr: 2, timeZone: 'UTC' };
+  const all = backtest(c, params).trades;
+  const day = backtest(c, { ...params, openFrom: '08:00', openTo: '20:00' }).trades;
+  const night = backtest(c, { ...params, openFrom: '20:00', openTo: '08:00' }).trades;
+  assert.ok(day > 0 && night > 0 && day < all && night < all);
+  // Sin velas de esa hora no hay ninguna operación posible.
+  assert.equal(backtest(c, { ...params, openFrom: '08:10', openTo: '08:50' }).trades, 0);
 });
 
 test('prueba histórica: coincide con un cálculo independiente', () => {

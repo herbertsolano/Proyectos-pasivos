@@ -83,6 +83,28 @@ export function summarize(items) {
   return s;
 }
 
+// ¿Los resultados se distinguen del azar? Exige 3 errores estándar: con menos, al probar
+// 20 instrumentos a la vez alguno parecería bueno por casualidad.
+const MIN_TRADES = 30;
+export function verdict(amounts) {
+  const n = amounts.length;
+  if (n < MIN_TRADES) return 'few';
+  const mean = amounts.reduce((a, b) => a + b, 0) / n;
+  const margin = 3 * Math.sqrt(amounts.reduce((sum, x) => sum + (x - mean) ** 2, 0) / (n - 1) / n);
+  return mean > margin ? 'good' : mean < -margin ? 'bad' : 'luck';
+}
+
+// Resultado de cada día UTC. Varios instrumentos suelen moverse a la vez: sus operaciones
+// no son pruebas independientes, y para juzgarlos juntos se comparan días.
+export function daily(items) {
+  const days = new Map();
+  for (const { at, amount } of items) {
+    const day = Math.floor(at / DAY);
+    days.set(day, (days.get(day) ?? 0) + amount);
+  }
+  return [...days.values()];
+}
+
 // % sobre el capital al inicio del periodo más los ingresos netos posteriores.
 export function returnPct(items, cashNow) {
   const total = items.reduce((sum, t) => sum + t.amount, 0);

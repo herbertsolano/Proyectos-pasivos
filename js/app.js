@@ -11,6 +11,7 @@ import { $, chosen, el, load, number, save, signed, tone } from './ui.js';
 const CONFIG_KEY = 'capital-bot.config';
 const REMOTE_KEY = 'capital-bot.remote'; // dirección del bot 24/7, sin contraseña
 const STALE_MS = 5 * 60e3;
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone; // el horario del bot es el de este equipo
 const VIEWS = ['mercado', 'rendimiento', 'estrategia'];
 
 // Lo que comparten las vistas.
@@ -38,7 +39,7 @@ let wakeLock = null;
 
 // Quien aún tenga los dos instrumentos iniciales recibe la lista nueva.
 function withDefaults(saved) {
-  const merged = { ...DEFAULTS, ...saved };
+  const merged = { ...DEFAULTS, ...saved, timeZone: ZONE };
   return merged.epics.join() === 'GOLD,US500' ? { ...merged, epics: DEFAULTS.epics } : merged;
 }
 
@@ -51,7 +52,7 @@ async function update(fn) {
   const ids = (v) => v.positions.map((x) => x.position.dealId).sort().join();
   if (ids(app.view) !== ids(next)) performance.invalidate();
   app.view = next;
-  if (next.running && next.config) app.config = { ...next.config };
+  app.config = next.running && next.config ? { ...next.config } : { ...app.config, timeZone: ZONE };
   render();
   keepAwake();
 }
@@ -99,7 +100,7 @@ function toggle() {
   let config;
   try { config = validateConfig(app.config); } catch (e) { return app.notify(e.message); }
   if (app.backend.api.env === 'live' && !confirm(
-    `Vas a operar con DINERO REAL.\nRiesgo por operación: ${config.riskPct} %. Pérdida máxima diaria: ${config.dailyLossPct} %.\n¿Iniciar el bot?`)) return;
+    `Vas a operar con DINERO REAL.\nRiesgo por operación: ${config.riskPct} %. Pérdida máxima diaria: ${config.dailyLossPct} %. Hasta ${config.maxTrades} operaciones al día.\n¿Iniciar el bot?`)) return;
   return app.act(() => app.backend.start(config));
 }
 

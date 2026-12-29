@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupItems, matchJournal, normalize, reconcile, returnPct, summarize, toCsv } from '../js/stats.js';
+import { daily, groupItems, matchJournal, normalize, reconcile, returnPct, summarize, toCsv, verdict } from '../js/stats.js';
 
 const tx = (dateUtc, transactionType, size, instrumentName, extra = {}) =>
   ({ dateUtc, transactionType, size, instrumentName, currency: 'USD', status: 'PROCESSED', reference: dateUtc, ...extra });
@@ -67,6 +67,24 @@ test('cuadre con el saldo', () => {
   const bad = reconcile(base, 1040, items, now);
   assert.deepEqual([bad.state, bad.diff, bad.base.cash], ['diff', 40, 1000]);
   assert.equal(reconcile({ ...base, diffSince: now - 2 * 86400e3 }, 1040, items, now).base.cash, 1040);
+});
+
+test('veredicto: no llama ganadora a una serie corta ni a una dudosa', () => {
+  const run = (wins, losses) => verdict([...Array(wins).fill(2), ...Array(losses).fill(-1)]);
+  assert.equal(run(20, 9), 'few');
+  assert.equal(run(30, 60), 'luck'); // justo en el equilibrio
+  assert.equal(run(20, 25), 'luck'); // gana 15 R, pero con 45 operaciones puede ser suerte
+  assert.equal(run(150, 150), 'good');
+  assert.equal(run(15, 100), 'bad');
+  assert.deepEqual([run(0, 30), run(30, 0)], ['bad', 'good']);
+});
+
+test('veredicto conjunto: 20 instrumentos iguales no valen por 20 pruebas', () => {
+  const one = Array.from({ length: 15 }, (_, i) => ({ at: i * 86400e3 + 5, amount: i % 5 ? 2 : -1 }));
+  const all = Array.from({ length: 20 }, () => one).flat();
+  assert.equal(verdict(all.map((t) => t.amount)), 'good');
+  assert.deepEqual(daily(all), one.map((t) => t.amount * 20));
+  assert.equal(verdict(daily(all)), 'few');
 });
 
 test('CSV: coma decimal, comillas y fórmulas neutralizadas', () => {

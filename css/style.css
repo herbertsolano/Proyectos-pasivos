@@ -180,7 +180,7 @@ svg text.time { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke:
 /* Estrategia */
 #setup { grid-template-columns: 340px minmax(0, 1fr); }
 #setup section { overflow: auto; }
-#config fieldset { display: grid; gap: 10px; }
+#config fieldset { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 10px; }
 #config label { display: grid; gap: 2px; color: var(--muted); }
 #config input, #config select { width: 100%; color: var(--ink); }
 
@@ -217,5 +217,4 @@ svg text.time { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke:
 @media (max-width: 480px) {
   .seg label { padding: 0 8px; }
   .line { gap: 6px 8px; }
-  #config fieldset { grid-template-columns: 1fr 1fr; align-items: end; }
 }

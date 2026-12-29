@@ -94,6 +94,17 @@ export function signals(candles, { strategy, atrMult }) {
   });
 }
 
+let clock = null; // crear el formato es lento: se reutiliza
+// ¿Se puede abrir a esta hora? «Hasta» no se incluye; el tramo puede cruzar la medianoche.
+export function inSchedule({ openFrom, openTo, timeZone }, time) {
+  if (openFrom === openTo) return true;
+  if (clock?.timeZone !== timeZone) {
+    clock = { timeZone, formatter: new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }) };
+  }
+  const now = clock.formatter.format(time);
+  return openFrom < openTo ? now >= openFrom && now < openTo : now >= openFrom || now < openTo;
+}
+
 const ruleDistance = (rule, price) =>
   !rule ? 0 : rule.unit === 'PERCENTAGE' ? (price * rule.value) / 100 : rule.value;
 
@@ -135,7 +146,7 @@ export function planOrder({ side, stopDist, rr, riskPct, equity, available, mark
 }
 
 // Simula una operación a la vez. Entra en la apertura siguiente, con spread incluido.
-// Si una vela toca stop y objetivo, cuenta como stop. Resultado en R (1 R = lo arriesgado).
+// Respeta el horario. Si una vela toca stop y objetivo, cuenta como stop. Resultado en R (1 R = lo arriesgado).
 export function backtest(candles, params) {
   const sig = signals(candles, params);
   const trades = [];
@@ -143,7 +154,7 @@ export function backtest(candles, params) {
   for (let i = 1; i < candles.length; i++) {
     const c = candles[i];
     const prev = sig[i - 1];
-    if (!pos && prev.side && c.open.ask - c.open.bid <= prev.stopDist * MAX_SPREAD_RATIO) {
+    if (!pos && prev.side && inSchedule(params, c.t) && c.open.ask - c.open.bid <= prev.stopDist * MAX_SPREAD_RATIO) {
       const dir = prev.side === 'BUY' ? 1 : -1;
       const entry = dir === 1 ? c.open.ask : c.open.bid;
       pos = {
@@ -162,9 +173,9 @@ export function backtest(candles, params) {
       exit = pos.target;
     }
     if (exit !== null) {
-      trades.push(((exit - pos.entry) * pos.dir) / pos.dist);
+      trades.push({ kind: 'trade', amount: ((exit - pos.entry) * pos.dir) / pos.dist, at: c.t });
       pos = null;
     }
   }
-  return summarize(trades.map((amount, at) => ({ kind: 'trade', amount, at })));
+  return summarize(trades);
 }

@@ -79,6 +79,61 @@ test('no opera con la pérdida diaria alcanzada ni parado', async () => {
   }
 });
 
+test('respeta el máximo de operaciones del día, aunque se reinicie, y lo renueva al día siguiente', async () => {
+  const run = async (ctx, epics, changes = {}) => {
+    ctx.engine.start({ ...DEFAULTS, epics, maxPositions: 10, ...changes });
+    ctx.api.time = ctx.close - 60e3;
+    await ctx.engine.tick();
+    ctx.api.time = ctx.close + 6000;
+    await ctx.engine.tick();
+  };
+  const epics = ['GOLD', 'SILVER', 'OIL_CRUDE', 'NATURALGAS'];
+  const ctx = setup();
+  await run(ctx, epics, { maxTrades: 3 });
+  assert.equal(ctx.api.orders.length, 3); // un corte de red también cuenta: la orden pudo entrar
+  assert.equal(ctx.engine.snapshot().trades, 3);
+  assert.match(ctx.store.get('log')[0].message, /NATURALGAS.*máximo de operaciones del día/);
+  await run(ctx, epics, { maxTrades: 3 });
+  assert.equal(ctx.api.orders.length, 3);
+  ctx.api.time += DAY;
+  assert.equal(ctx.engine.snapshot().trades, 0);
+
+  const refusals = [async () => ({ dealStatus: 'REJECTED' }), async () => { throw Object.assign(new Error('x'), { status: 400 }); }];
+  for (const order of refusals) {
+    const other = setup();
+    other.api.order = async (body) => { other.api.orders.push(body); return order(); };
+    await run(other, epics, { maxTrades: 3 });
+    assert.equal(other.api.orders.length, 4); // lo que Capital.com rechaza no gasta el cupo
+    assert.equal(other.engine.snapshot().trades, 0);
+  }
+});
+
+test('solo abre dentro del horario, en la zona elegida', async () => {
+  const at = (time, timeZone) => new Date(time).toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
+  const timeZone = 'America/Bogota';
+  for (const [from, to, expected] of [[0, H, 1], [H, 2 * H, 0], [-H, 0, 0]]) {
+    const ctx = setup();
+    ctx.engine.start({ ...DEFAULTS, epics: ['GOLD'], timeZone, openFrom: at(ctx.close + from, timeZone), openTo: at(ctx.close + to, timeZone) });
+    await ctx.engine.tick();
+    ctx.api.time = ctx.close + 6000;
+    await ctx.engine.tick();
+    assert.equal(ctx.api.orders.length, expected);
+    if (!expected) assert.match(ctx.store.get('log')[0].message, /fuera del horario/);
+  }
+});
+
+test('un bot iniciado con la versión anterior sigue con los límites por defecto', async () => {
+  const { api, store, engine, close } = setup();
+  const { maxTrades, openFrom, openTo, timeZone, ...old } = DEFAULTS;
+  store.set('config', { ...old, epics: ['GOLD'] });
+  store.set('day', { date: new Date(api.time).toISOString().slice(0, 10), equity: 1000 });
+  await engine.tick();
+  api.time = close + 6000;
+  await engine.tick();
+  assert.equal(api.orders.length, 1);
+  assert.deepEqual([engine.config.maxTrades, engine.snapshot().trades], [5, 1]);
+});
+
 test('de uno en uno pasa por los 20 y espacia los reintentos', async () => {
   const { api, engine, close } = setup({ checksPerTick: 1, epics: DEFAULTS.epics });
   const round = async () => {
@@ -146,7 +201,8 @@ test('el diario busca el cierre por partes y sin salirse del límite de un día'
 test('rechaza configuraciones no válidas', () => {
   assert.deepEqual(validateConfig({ ...DEFAULTS, extra: 1 }), DEFAULTS);
   for (const bad of [{ epics: [] }, { epics: ['a/b'] }, { epics: Array.from({ length: 31 }, (_, i) => `E${i}`) }, { riskPct: 6 },
-    { riskPct: '1' }, { rr: NaN }, { resolution: 'toString' }, { strategy: 'x' }]) {
+    { riskPct: '1' }, { rr: NaN }, { resolution: 'toString' }, { strategy: 'x' }, { maxTrades: 0 }, { maxTrades: undefined },
+    { openFrom: '24:00' }, { openTo: '' }, { openTo: ['08:00'] }, { timeZone: 'Marte/Base' }, { timeZone: undefined }]) {
     assert.throws(() => validateConfig({ ...DEFAULTS, ...bad }));
   }
 });
